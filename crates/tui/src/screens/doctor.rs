@@ -1,0 +1,122 @@
+//! Doctor screen: detailed system diagnostics, hardware acceleration, audio output, and tool checks.
+
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::{
+    buffer::Buffer,
+    layout::{Constraint, Direction, Layout, Rect},
+    widgets::{Block, Borders, Paragraph, Widget},
+};
+
+use fray_core::doctor::{run_diagnostics, DoctorReport};
+
+use crate::theme::Theme;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoctorAction {
+    None,
+    Close,
+}
+
+pub struct DoctorScreen {
+    pub report: DoctorReport,
+}
+
+impl DoctorScreen {
+    pub fn new() -> Self {
+        let report = run_diagnostics();
+        Self { report }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> DoctorAction {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('d') | KeyCode::Char('q') => DoctorAction::Close,
+            _ => DoctorAction::None,
+        }
+    }
+
+    pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(3), // Header
+                Constraint::Min(14),   // Diagnostic report
+                Constraint::Length(3), // Footer
+            ])
+            .split(area);
+
+        // Header
+        let header_p = Paragraph::new("DOCTOR // Environment & Hardware Diagnostics")
+            .style(theme.header());
+        header_p.render(chunks[0], buf);
+
+        // Diagnostic Body
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(theme.border_focused())
+            .title(" System Health & Provider Readiness ");
+
+        let mut lines = Vec::new();
+
+        // 1. Hardware
+        let hw = &self.report.hardware;
+        lines.push("  HARDWARE & SYSTEM:".to_string());
+        lines.push(format!("    * CPU:              {} ({} physical cores, {} logical threads)", hw.cpu_brand, hw.physical_cores, hw.logical_cores));
+        lines.push(format!("    * Memory:           {} MB total, {} MB available", hw.total_memory_mb, hw.available_memory_mb));
+
+        let mut gpus = Vec::new();
+        if hw.has_nvidia_gpu { gpus.push("NVIDIA CUDA GPU"); }
+        if hw.has_amd_gpu { gpus.push("AMD ROCm / MIGraphX GPU"); }
+        if hw.has_intel_gpu { gpus.push("Intel iGPU / ARC GPU"); }
+        if hw.has_apple_silicon { gpus.push("Apple Silicon Neural Engine (ANE)"); }
+        let gpu_str = if gpus.is_empty() {
+            "CPU baseline only (no discrete accelerator detected)"
+        } else {
+            &gpus.join(", ")
+        };
+        lines.push(format!("    * Accelerators:     {}", gpu_str));
+        lines.push("".to_string());
+
+        // 2. ONNX Inference Providers
+        lines.push("  INFERENCE ENGINE & PROVIDERS:".to_string());
+        lines.push(format!("    * Recommended:      {}", hw.recommended_provider.display_name()));
+        lines.push(format!("    * Selection Reason: {}", hw.recommended_reason));
+        lines.push("".to_string());
+
+        // 3. Audio & Playback
+        lines.push("  AUDIO SUBSYSTEM (CPAL):".to_string());
+        let dev_name = self.report.audio_device_name.as_deref().unwrap_or("Default System Output Device");
+        let dev_status = if self.report.audio_device_ok { "Ready (Stereo stream configured)" } else { "Unavailable" };
+        lines.push(format!("    * Device:           {} [{}]", dev_name, dev_status));
+        lines.push("".to_string());
+
+        // 4. External Helper Tools
+        lines.push("  EXTERNAL TOOLS:".to_string());
+        let ytdlp_str = match &self.report.ytdlp_version {
+            Some(v) => format!("Installed ({})", v),
+            None => "Not installed (will download on demand to ~/.local/share/fray/bin)".to_string(),
+        };
+        let ffmpeg_str = match &self.report.ffmpeg_version {
+            Some(v) => format!("Installed ({})", v),
+            None => "Not installed (pure Rust decoding & encoding active)".to_string(),
+        };
+        lines.push(format!("    * yt-dlp:           {}", ytdlp_str));
+        lines.push(format!("    * ffmpeg:           {}", ffmpeg_str));
+
+        if !self.report.actionable_fixes.is_empty() {
+            lines.push("".to_string());
+            lines.push("  ACTIONABLE RECOMMENDATIONS:".to_string());
+            for fix in &self.report.actionable_fixes {
+                lines.push(format!("    * {}", fix));
+            }
+        }
+
+        let p = Paragraph::new(lines.join("\n"))
+            .style(theme.text())
+            .block(block);
+        p.render(chunks[1], buf);
+
+        // Footer
+        let footer_p = Paragraph::new("[Esc/d/q] Close Diagnostics").style(theme.dim());
+        footer_p.render(chunks[2], buf);
+    }
+}

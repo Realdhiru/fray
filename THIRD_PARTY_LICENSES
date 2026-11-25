@@ -1,0 +1,77 @@
+# Third-Party Dependencies and Model Licenses Audit
+
+This document details the licensing, copyrights, and compatibility of all third-party
+libraries, crates, and neural network weights integrated into `fray`.
+
+---
+
+## 1. Rust Crates Audit
+
+All Rust crates compiled into `fray` have been selected to ensure full compliance with
+`GPL-3.0-or-later`.
+
+| Crate | Version | License | Role / Purpose |
+| :--- | :--- | :--- | :--- |
+| `ort` | `2.0.0-rc.15` | MIT OR Apache-2.0 | ONNX Runtime dynamic bindings |
+| `rustfft` | `6.4.0` | MIT OR Apache-2.0 | High-performance pure Rust FFT / STFT |
+| `rubato` | `5.1.0` | MIT | High-accuracy Sinc audio resampler |
+| `symphonia` | `0.6.1` | MPL-2.0 | Pure Rust audio demuxing and decoding |
+| `hound` | `3.5.1` | Apache-2.0 | WAV 24-bit PCM & 32-bit Float I/O |
+| `flacenc` | `0.5.1` | Apache-2.0 | Pure Rust FLAC encoding |
+| `mp3lame-encoder` | `0.3.0` | LGPL-2.1-or-later | Fast LAME CBR MP3 encoding |
+| `cpal` | `0.18.2` | Apache-2.0 | Real-time cross-platform audio playback |
+| `ratatui` | `0.30.2` | MIT | Terminal User Interface (TUI) rendering |
+| `crossterm` | `0.29.0` | MIT | Cross-platform terminal event / raw mode handling |
+| `sysinfo` | `0.33.1` | MIT | Host CPU, RAM, and hardware detection |
+| `clap` | `4.5.31` | MIT OR Apache-2.0 | Command-line argument parsing |
+| `crossbeam-channel` | `0.5.14` | MIT OR Apache-2.0 | Lock-free worker thread message passing |
+| `parking_lot` | `0.12.3` | MIT OR Apache-2.0 | High-speed mutexes & RwLocks for audio mixer |
+| `serde` / `serde_json` | `1.0.219` | MIT OR Apache-2.0 | Schema serialization and sidecar metadata |
+| `arboard` | `3.4.1` | MIT OR Apache-2.0 | System clipboard inspection (URL hints) |
+| `signal-hook` | `0.3.18` | Apache-2.0 OR MIT | POSIX signal handling for clean terminal exit |
+
+All crate licenses (MIT, Apache-2.0, MPL-2.0, LGPL-2.1) are compatible with GPL-3.0-or-later.
+
+---
+
+## 2. Model Licenses & Weights Attribution
+
+Neural network weights are **never bundled** inside the repository or release binaries.
+They are downloaded on-demand from remote repositories with SHA-256 hash validation:
+
+### 1. Mel-Band Roformer Karaoke
+- **Architecture:** Mel-Band Roformer (Transformer with Band-split embeddings)
+- **Author:** Roman Solovyev (ZFTurbo), Kimber-Lee
+- **License:** MIT License
+- **Attribution:** Trained on MUSDB18-HQ and private stems datasets.
+
+### 2. BS-Roformer Vocals (124 MB)
+- **Architecture:** BS-Roformer (Band-Split Roformer)
+- **Author:** ZFTurbo / ViperX
+- **License:** MIT License
+- **Attribution:** Trained on vocal isolation subsets.
+
+### 3. HTDemucs 4-Stem
+- **Architecture:** Hybrid Transformer Demucs (HTDemucs v4)
+- **Author:** Alexandre Défossez, Meta AI Research
+- **License:** MIT License
+- **Attribution:** Meta AI Research audio source separation project.
+
+### 4. Mel-Band Roformer De-Reverb & Denoise
+- **Architecture:** Mel-Band Roformer
+- **Author:** Anjok07, aufr33
+- **License:** MIT License
+- **Attribution:** Ultimate Vocal Remover (UVR) community separation models.
+
+### 5. MDX23C Guitar
+- **Architecture:** Multi-scale Dilated Cross-domain Convolutional Network (MDX23C)
+- **Author:** ZFTurbo, Jarredou
+- **License:** MIT License
+- **Attribution:** Trained for guitar solo/mute isolation.
+
+---
+
+## 3. External Tool Binaries
+
+- **`yt-dlp`:** Unlicense (Public Domain). Downloaded on demand into `~/.local/share/fray/bin/`.
+- **`ffmpeg`:** LGPL-2.1-or-later / GPL-2.0-or-later. Optional system dependency or static binary.

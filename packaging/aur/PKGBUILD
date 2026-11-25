@@ -1,0 +1,24 @@
+# Maintainer: Dhiru <realdhiru@antigravity.internal>
+pkgname=fray-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Terminal application and CLI for AI music stem separation (precompiled binary)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/Realdhiru/fray"
+license=('GPL-3.0-or-later')
+depends=('alsa-lib' 'openssl')
+optdepends=(
+    'ffmpeg: For video remuxing and fallback audio demuxing'
+    'yt-dlp: CLI video/audio downloader'
+)
+provides=('fray')
+conflicts=('fray')
+
+source_x86_64=("https://github.com/Realdhiru/fray/releases/download/v${pkgver}/fray-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("https://github.com/Realdhiru/fray/releases/download/v${pkgver}/fray-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+    install -Dm755 "${srcdir}/fray" "${pkgdir}/usr/bin/fray"
+}
