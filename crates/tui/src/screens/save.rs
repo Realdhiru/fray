@@ -59,8 +59,8 @@ pub struct SaveScreen {
 impl SaveScreen {
     pub fn new(stems: Vec<MixerTrack>, sample_rate: u32, is_video_source: bool) -> Self {
         let count = stems.len();
-        let default_out = dirs::audio_dir()
-            .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("Music"))
+        let default_out = dirs::download_dir()
+            .unwrap_or_else(|| dirs::home_dir().unwrap_or_else(|| PathBuf::from(".")).join("Downloads"))
             .join("fray")
             .to_string_lossy()
             .to_string();

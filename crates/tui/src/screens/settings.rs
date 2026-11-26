@@ -41,8 +41,8 @@ pub struct SettingsScreen {
 
 impl SettingsScreen {
     pub fn new() -> Self {
-        let music_dir = dirs::audio_dir()
-            .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Music"))
+        let default_dir = dirs::download_dir()
+            .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Downloads"))
             .join("fray")
             .to_string_lossy()
             .to_string();
@@ -53,7 +53,7 @@ impl SettingsScreen {
             default_provider: ExecutionProvider::Cpu,
             default_preset: QualityPreset::Balanced,
             default_format: OutputFormat::Flac,
-            default_out_dir: music_dir,
+            default_out_dir: default_dir,
             saved_status: None,
         }
     }

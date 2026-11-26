@@ -352,8 +352,8 @@ fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
 
     // 5. Export audio stems
     let out_dir = args.out.unwrap_or_else(|| {
-        dirs::audio_dir()
-            .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Music"))
+        dirs::download_dir()
+            .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Downloads"))
             .join("fray")
     });
     std::fs::create_dir_all(&out_dir)?;
