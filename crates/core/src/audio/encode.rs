@@ -259,7 +259,11 @@ pub fn write_sidecar_json<P: AsRef<Path>>(
     metadata: &SidecarMetadata,
 ) -> Result<PathBuf, EncodeError> {
     let p = audio_path.as_ref();
-    let sidecar_path = p.with_extension(format!("{}.json", p.extension().unwrap_or_default().to_str().unwrap_or("")));
+    let sidecar_path = if p.extension().map_or(false, |ext| ext == "json") {
+        p.to_path_buf()
+    } else {
+        p.with_extension(format!("{}.json", p.extension().unwrap_or_default().to_str().unwrap_or("")))
+    };
     let json_str = serde_json::to_string_pretty(metadata)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
     std::fs::write(&sidecar_path, json_str)?;
