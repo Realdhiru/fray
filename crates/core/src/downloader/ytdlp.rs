@@ -169,11 +169,23 @@ impl YtDlpManager {
                 return Err(YtDlpError::ExtractionFailed(err_msg));
             }
 
-            let downloaded_file = String::from_utf8_lossy(&retry_output.stdout).trim().to_string();
+            let downloaded_file = String::from_utf8_lossy(&retry_output.stdout)
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .last()
+                .unwrap_or("")
+                .trim()
+                .to_string();
             return Ok(PathBuf::from(downloaded_file));
         }
 
-        let downloaded_file = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let downloaded_file = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .last()
+            .unwrap_or("")
+            .trim()
+            .to_string();
         Ok(PathBuf::from(downloaded_file))
     }
 }

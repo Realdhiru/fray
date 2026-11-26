@@ -516,6 +516,11 @@ fn handle_update() -> Result<(), Box<dyn std::error::Error>> {
     if yt_path.exists() {
         println!("Updating standalone yt-dlp binary...");
         let _ = std::process::Command::new(&yt_path).arg("-U").status();
+    } else {
+        println!("Installing standalone yt-dlp binary...");
+        if let Err(e) = ytdlp.install_standalone() {
+            eprintln!("Warning: Failed to install standalone yt-dlp: {}", e);
+        }
     }
     println!("fray is up to date (version 0.1.0).");
     Ok(())
