@@ -19,8 +19,13 @@
           cargoLock = {
             lockFile = ./Cargo.lock;
           };
-          nativeBuildInputs = [ pkgs.pkg-config pkgs.gcc ];
-          buildInputs = [ pkgs.alsa-lib pkgs.openssl ];
+          nativeBuildInputs = [ pkgs.pkg-config pkgs.gcc pkgs.makeWrapper ];
+          buildInputs = [ pkgs.alsa-lib pkgs.openssl pkgs.onnxruntime ];
+
+          postFixup = ''
+            wrapProgram $out/bin/fray \
+              --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath [ pkgs.onnxruntime pkgs.alsa-lib pkgs.openssl ]}
+          '';
         };
 
         devShells.default = pkgs.mkShell {
@@ -33,10 +38,12 @@
           buildInputs = [
             pkgs.alsa-lib
             pkgs.openssl
+            pkgs.onnxruntime
           ];
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
             pkgs.alsa-lib
             pkgs.openssl
+            pkgs.onnxruntime
           ];
         };
       }

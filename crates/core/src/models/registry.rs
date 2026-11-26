@@ -109,10 +109,16 @@ impl ModelRegistry {
     }
 
     pub fn find_model(&self, id: &str) -> Option<&ModelEntry> {
-        self.models.iter().find(|m| m.id == id)
+        let norm_id = id.replace('_', "-");
+        self.models.iter().find(|m| {
+            m.id == id || m.id == norm_id || m.id.replace('_', "-") == norm_id
+        })
     }
 
     pub fn find_recipe(&self, id: &str) -> Option<&PipelineRecipe> {
-        self.recipes.iter().find(|r| r.id == id)
+        let norm_id = id.replace('_', "-");
+        self.recipes.iter().find(|r| {
+            r.id == id || r.id == norm_id || r.id.replace('_', "-") == norm_id
+        })
     }
 }

@@ -65,7 +65,7 @@ impl Theme {
     /// Dimmed / muted text (descriptions, unselected items, secondary info)
     pub fn dim(&self) -> Style {
         let mut s = Style::default().add_modifier(Modifier::DIM);
-        if let Some(c) = self.color(Color::DarkGray) {
+        if let Some(c) = self.color(Color::Reset) {
             s = s.fg(c);
         }
         s
@@ -101,7 +101,7 @@ impl Theme {
     /// Borders for inactive / unfocused windows
     pub fn border_unfocused(&self) -> Style {
         let mut s = Style::default().add_modifier(Modifier::DIM);
-        if let Some(c) = self.color(Color::DarkGray) {
+        if let Some(c) = self.color(Color::Reset) {
             s = s.fg(c);
         }
         s

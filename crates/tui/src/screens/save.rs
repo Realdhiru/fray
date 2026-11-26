@@ -7,7 +7,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    widgets::{Block, Borders, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
 
 use fray_core::audio::encode::OutputFormat;
@@ -210,6 +210,18 @@ impl SaveScreen {
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        // Responsively center and clamp width
+        let content_width = if area.width > 116 {
+            104
+        } else if area.width > 90 {
+            area.width.saturating_sub(6)
+        } else {
+            area.width
+        };
+
+        let h_offset = (area.width.saturating_sub(content_width)) / 2;
+        let content_area = Rect::new(area.x + h_offset, area.y, content_width, area.height);
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -217,7 +229,7 @@ impl SaveScreen {
                 Constraint::Min(14),   // Form options
                 Constraint::Length(3), // Footer
             ])
-            .split(area);
+            .split(content_area);
 
         // Header
         let header_p = Paragraph::new("SAVE & EXPORT // Audio Output Configuration")
@@ -227,18 +239,19 @@ impl SaveScreen {
         // Options Block
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.border_focused())
             .title(" Export Settings ");
 
         let mut lines = Vec::new();
 
         // 1. Format
-        let fmt_sel = if self.selected_field == SaveField::Format { ">" } else { " " };
+        let fmt_sel = if self.selected_field == SaveField::Format { "❯" } else { " " };
         lines.push(format!(" {} Audio Format:               [< {} >]", fmt_sel, self.format.display_name()));
         lines.push("".to_string());
 
         // 2. Normalization
-        let norm_sel = if self.selected_field == SaveField::NormalizeLoudness { ">" } else { " " };
+        let norm_sel = if self.selected_field == SaveField::NormalizeLoudness { "❯" } else { " " };
         let norm_badge = if self.normalize_ebu_r128 {
             "[X] Enabled (-14 LUFS integrated, -1.0 dBFS true peak limiter)"
         } else {
@@ -248,7 +261,7 @@ impl SaveScreen {
         lines.push("".to_string());
 
         // 3. Video Remux
-        let remux_sel = if self.selected_field == SaveField::RemuxVideo { ">" } else { " " };
+        let remux_sel = if self.selected_field == SaveField::RemuxVideo { "❯" } else { " " };
         let remux_badge = if !self.is_video_source {
             "[N/A - Source is pure audio]"
         } else if self.remux_video {
@@ -260,7 +273,7 @@ impl SaveScreen {
         lines.push("".to_string());
 
         // 4. Sidecar JSON Metadata
-        let sidecar_sel = if self.selected_field == SaveField::ExportSidecar { ">" } else { " " };
+        let sidecar_sel = if self.selected_field == SaveField::ExportSidecar { "❯" } else { " " };
         let sidecar_badge = if self.export_sidecar {
             "[X] Enabled (Write <name>.json with model ID, DAG, and residual SNR)"
         } else {
@@ -270,7 +283,7 @@ impl SaveScreen {
         lines.push("".to_string());
 
         // 5. Destination Directory
-        let dir_sel = if self.selected_field == SaveField::OutDir { ">" } else { " " };
+        let dir_sel = if self.selected_field == SaveField::OutDir { "❯" } else { " " };
         lines.push(format!(" {} Output Directory:           {}", dir_sel, self.out_dir));
         lines.push("".to_string());
 
@@ -278,7 +291,7 @@ impl SaveScreen {
         lines.push("  Select Stems to Export:".to_string());
         for (i, stem) in self.stems.iter().enumerate() {
             let is_foc = self.selected_field == SaveField::StemsList && self.selected_stem_idx == i;
-            let stem_cursor = if is_foc { ">" } else { " " };
+            let stem_cursor = if is_foc { "❯" } else { " " };
             let checked = if self.stem_selected.get(i).copied().unwrap_or(true) { "[X]" } else { "[ ]" };
             lines.push(format!("   {} {} {}", stem_cursor, checked, stem.name));
         }
@@ -297,8 +310,8 @@ impl SaveScreen {
         p.render(chunks[1], buf);
 
         // Footer
-        let footer_text = "[Up/Down] Navigate | [Space] Toggle Check / Change | [Enter] EXPORT STEMS | [Esc] Back to Mixer";
+        let footer_text = "  [↑/↓] Navigate  •  [Space] Toggle Check / Change  •  [Enter] EXPORT STEMS  •  [Esc] Back to Mixer";
         let footer_p = Paragraph::new(footer_text).style(theme.dim());
-        footer_p.render(chunks[3], buf);
+        footer_p.render(chunks[2], buf);
     }
 }

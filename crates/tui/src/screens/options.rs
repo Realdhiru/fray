@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    widgets::{Block, Borders, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
 
 use fray_core::audio::MediaProbe;
@@ -246,6 +246,18 @@ impl OptionsScreen {
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        // Responsively center and clamp width
+        let content_width = if area.width > 116 {
+            104
+        } else if area.width > 90 {
+            area.width.saturating_sub(6)
+        } else {
+            area.width
+        };
+
+        let h_offset = (area.width.saturating_sub(content_width)) / 2;
+        let content_area = Rect::new(area.x + h_offset, area.y, content_width, area.height);
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -253,7 +265,7 @@ impl OptionsScreen {
                 Constraint::Min(12),   // Options configuration
                 Constraint::Length(3), // Footer keybinds
             ])
-            .split(area);
+            .split(content_area);
 
         // Header
         let header_p = Paragraph::new("OPTIONS // Pipeline Configuration")
@@ -263,13 +275,14 @@ impl OptionsScreen {
         // Content
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.border_focused())
             .title(" Separation Settings ");
 
         let mut lines = Vec::new();
 
         // 1. Pipeline Mode
-        let mode_sel = if self.selected_row == SettingRow::Mode { ">" } else { " " };
+        let mode_sel = if self.selected_row == SettingRow::Mode { "❯" } else { " " };
         lines.push(format!(" {} Pipeline Mode:     [< {} >]", mode_sel, self.mode.name()));
 
         let stems_str = self.mode.stems().join(", ");
@@ -277,7 +290,7 @@ impl OptionsScreen {
         lines.push("".to_string());
 
         // 2. Quality Preset
-        let preset_sel = if self.selected_row == SettingRow::Preset { ">" } else { " " };
+        let preset_sel = if self.selected_row == SettingRow::Preset { "❯" } else { " " };
         let auto_note = if self.preset == self.auto_preset {
             " (Auto-Selected for Detected Hardware)"
         } else {
@@ -288,19 +301,19 @@ impl OptionsScreen {
         lines.push("".to_string());
 
         // 3. Provider
-        let prov_sel = if self.selected_row == SettingRow::Provider { ">" } else { " " };
+        let prov_sel = if self.selected_row == SettingRow::Provider { "❯" } else { " " };
         let prov_name = self.provider.display_name();
         lines.push(format!(" {} Compute Provider:  [< {} >]", prov_sel, prov_name));
         lines.push("".to_string());
 
         // 4. 30-Second Trial Run
-        let trial_sel = if self.selected_row == SettingRow::TrialRun { ">" } else { " " };
+        let trial_sel = if self.selected_row == SettingRow::TrialRun { "❯" } else { " " };
         let trial_val = if self.trial_run { "[X] Enabled (30s excerpt preview)" } else { "[ ] Disabled (Full audio duration)" };
         lines.push(format!(" {} Trial Run (30s):   {}  (Hotkey: 't')", trial_sel, trial_val));
         lines.push("".to_string());
 
         // 5. Video Remux
-        let remux_sel = if self.selected_row == SettingRow::RemuxVideo { ">" } else { " " };
+        let remux_sel = if self.selected_row == SettingRow::RemuxVideo { "❯" } else { " " };
         let remux_val = if !self.probe.is_video_container {
             "[N/A - Source is audio only]"
         } else if self.remux_video {
@@ -334,8 +347,8 @@ impl OptionsScreen {
         p.render(chunks[1], buf);
 
         // Footer
-        let footer_text = "[Up/Down] Select Field | [Left/Right/Space] Change Value | [t] Toggle Trial | [Enter] START RUN | [Esc] Back";
+        let footer_text = "  [↑/↓] Select Field  •  [←/→/Space] Change Value  •  [t] Toggle Trial  •  [Enter] START RUN  •  [Esc] Back";
         let footer_p = Paragraph::new(footer_text).style(theme.dim());
-        footer_p.render(chunks[3], buf);
+        footer_p.render(chunks[2], buf);
     }
 }

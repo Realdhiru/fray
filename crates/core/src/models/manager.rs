@@ -117,7 +117,16 @@ impl ModelManager {
 
         let response = match request.call() {
             Ok(resp) => resp,
-            Err(e) => return Err(ModelManagerError::Network(e.to_string())),
+            Err(e) => {
+                let msg = format!(
+                    "Failed to fetch model weights from '{}' ({}). To use offline or local weights, place '{}.onnx' into '{}'.",
+                    model.url,
+                    e,
+                    model.id,
+                    self.models_dir.display()
+                );
+                return Err(ModelManagerError::Network(msg));
+            }
         };
 
         let total_size = if existing_bytes > 0 && response.status() == 206 {

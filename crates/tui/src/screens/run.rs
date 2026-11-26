@@ -6,7 +6,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    widgets::{Block, Borders, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
 
 use fray_core::engine::inference::InferenceProgress;
@@ -108,7 +108,19 @@ impl RunScreen {
         }
     }
 
-    pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+    pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme, tick: usize) {
+        // Responsively center and clamp width
+        let content_width = if area.width > 116 {
+            104
+        } else if area.width > 90 {
+            area.width.saturating_sub(6)
+        } else {
+            area.width
+        };
+
+        let h_offset = (area.width.saturating_sub(content_width)) / 2;
+        let content_area = Rect::new(area.x + h_offset, area.y, content_width, area.height);
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -116,44 +128,61 @@ impl RunScreen {
                 Constraint::Min(12),   // Run execution details & progress
                 Constraint::Length(3), // Footer keybinds
             ])
-            .split(area);
+            .split(content_area);
 
-        // Header
-        let header_p = Paragraph::new("RUN // Neural Separation Pipeline")
-            .style(theme.header());
+        // Header with audio pulse
+        let spectrum_chars = [' ', '▂', '▃', '▄', '▅', '▆', '▇', '█', '▇', '▆', '▅', '▄', '▃'];
+        let mut visualizer = String::with_capacity(16);
+        for i in 0..10 {
+            let idx = (tick / 2 + i * 2) % spectrum_chars.len();
+            visualizer.push(spectrum_chars[idx]);
+        }
+
+        let header_str = if self.stage == PipelineStage::Completed {
+            "RUN // Neural Separation Pipeline  ✔ COMPLETE".to_string()
+        } else if self.stage == PipelineStage::Failed {
+            "RUN // Neural Separation Pipeline  ✖ FAILED".to_string()
+        } else {
+            format!("RUN // Neural Separation Pipeline  ♫ [ {} ]", visualizer)
+        };
+        let header_p = Paragraph::new(header_str).style(theme.header());
         header_p.render(chunks[0], buf);
 
         // Content Block
-        let block_title = format!(" Active Provider: [{}] ", self.active_provider);
+        let block_title = format!(" Active Engine: [{}] ", self.active_provider);
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.border_focused())
             .title(block_title);
+
+        const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+        let spin_char = SPINNER[(tick / 2) % SPINNER.len()];
 
         let mut lines = Vec::new();
 
         let stage_name = match self.stage {
-            PipelineStage::Pending => "Pending initialization",
-            PipelineStage::Downloading => "Stage 1/4: Downloading remote audio via yt-dlp",
-            PipelineStage::Decoding => "Stage 2/4: Decoding & Resampling audio stream",
-            PipelineStage::Inference => "Stage 3/4: Neural Inference & STFT processing",
-            PipelineStage::Mixing => "Stage 4/4: Multi-track DAG Mixing & Synthesizing",
-            PipelineStage::Completed => "COMPLETE: All stems successfully separated and cached",
-            PipelineStage::Failed => "FAILED: Separation encountered a fatal error",
-            PipelineStage::Canceled => "CANCELED: Separation cleanly stopped (chunks cached)",
+            PipelineStage::Pending => format!("{} Initializing pipeline...", spin_char),
+            PipelineStage::Downloading => format!("{} Stage 1/4: Downloading remote audio via yt-dlp", spin_char),
+            PipelineStage::Decoding => format!("{} Stage 2/4: Decoding bitstream & resampling", spin_char),
+            PipelineStage::Inference => format!("{} Stage 3/4: Neural Inference & STFT forward pass", spin_char),
+            PipelineStage::Mixing => format!("{} Stage 4/4: Multi-track DAG Mixing & Synthesizing", spin_char),
+            PipelineStage::Completed => "✔ Stage 4/4: Complete! All stems isolated and cached".to_string(),
+            PipelineStage::Failed => "✖ Pipeline execution failed".to_string(),
+            PipelineStage::Canceled => "⊘ Pipeline canceled by user (intermediate state preserved)".to_string(),
         };
 
-        lines.push(format!("  Status: {}", stage_name));
-        lines.push(format!("  Task:   {}", self.stage_desc));
+        lines.push(format!("  Pipeline Stage:  {}", stage_name));
+        lines.push(format!("  Current Task:    {}", self.stage_desc));
         lines.push("".to_string());
 
         // Progress Bar
-        let bar_width = (area.width as usize).saturating_sub(12).max(10);
+        let bar_width = (content_width as usize).saturating_sub(18).max(10);
         let percent = (self.chunk_fraction * 100.0).clamp(0.0, 100.0);
         let filled = ((self.chunk_fraction.clamp(0.0, 1.0) * bar_width as f32).round() as usize).min(bar_width);
         let empty = bar_width.saturating_sub(filled);
 
-        let bar_str = format!("  [{}{}] {:>5.1}%", "=".repeat(filled), " ".repeat(empty), percent);
+        let bar_str = format!("  Progress:  [{}{}] {:>5.1}%", "█".repeat(filled), "░".repeat(empty), percent);
         lines.push(bar_str);
         lines.push("".to_string());
 
@@ -164,17 +193,17 @@ impl RunScreen {
         let eta_s = (self.eta_secs as u64) % 60;
 
         lines.push(format!(
-            "  Chunk:   {}/{}  |  Elapsed: {:02}:{:02}  |  ETA: {:02}:{:02}  |  RAM: {} MB",
+            "  Telemetry: Chunks {}/{}  •  Elapsed {:02}:{:02}  •  ETA {:02}:{:02}  •  RAM {} MB",
             self.current_chunk, self.total_chunks, elapsed_mins, elapsed_s, eta_mins, eta_s, self.memory_mb
         ));
 
         if let Some(snr) = self.null_residual_db {
-            lines.push(format!("  Reconstruction Null Residual: {:.1} dB SNR", snr));
+            lines.push(format!("  Accuracy:  Reconstruction Null Residual: {:.1} dB SNR (Sum to original)", snr));
         }
 
         if let Some(ref err) = self.error_message {
             lines.push("".to_string());
-            lines.push(format!("  Error: {}", err));
+            lines.push(format!("  Error:     {}", err));
         }
 
         let p = Paragraph::new(lines.join("\n"))
@@ -190,13 +219,13 @@ impl RunScreen {
 
         // Footer
         let footer_text = if self.stage == PipelineStage::Completed {
-            "[Enter] OPEN PREVIEW & MIXER | [Esc/q] Done"
+            "  [Enter] OPEN PREVIEW & MIXER  •  [Esc / q] Done"
         } else if self.stage == PipelineStage::Failed {
-            "[Esc/q] Return to Options"
+            "  [Esc / q] Return to Options"
         } else {
-            "[Esc/q] Cancel Separation (resumable at chunk boundary)"
+            "  [Esc / q] Cancel Separation (intermediate chunks saved to cache)"
         };
         let footer_p = Paragraph::new(footer_text).style(theme.dim());
-        footer_p.render(chunks[3], buf);
+        footer_p.render(chunks[2], buf);
     }
 }

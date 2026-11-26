@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    widgets::{Block, Borders, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
 
 use fray_core::audio::playback::{AudioPlayer, MixerTrack};
@@ -195,7 +195,19 @@ impl PreviewScreen {
         PreviewAction::None
     }
 
-    pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+    pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme, tick: usize) {
+        // Responsively center and clamp width
+        let content_width = if area.width > 116 {
+            104
+        } else if area.width > 90 {
+            area.width.saturating_sub(6)
+        } else {
+            area.width
+        };
+
+        let h_offset = (area.width.saturating_sub(content_width)) / 2;
+        let content_area = Rect::new(area.x + h_offset, area.y, content_width, area.height);
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -205,7 +217,7 @@ impl PreviewScreen {
                 Constraint::Length(3), // Playback & Mixer status
                 Constraint::Length(3), // Footer keybinds
             ])
-            .split(area);
+            .split(content_area);
 
         // Header & Playback state
         let (is_playing, is_ab, cur_frame, total_frames, sample_rate) = if let Some(ref p) = self.player {
@@ -216,7 +228,17 @@ impl PreviewScreen {
             (false, false, 0, 1, self.sample_rate)
         };
 
-        let play_icon = if is_playing { "PLAYING" } else { "PAUSED" };
+        let play_icon = if is_playing {
+            let spectrum_chars = [' ', '▂', '▃', '▄', '▅', '▆', '▇', '█', '▇', '▆', '▅', '▄', '▃'];
+            let mut anim = String::with_capacity(8);
+            for i in 0..6 {
+                let idx = (tick / 2 + i * 2) % spectrum_chars.len();
+                anim.push(spectrum_chars[idx]);
+            }
+            format!("▶ PLAYING [ {} ]", anim)
+        } else {
+            "❚❚ PAUSED".to_string()
+        };
         let ab_mode = if is_ab { " [A/B: ORIGINAL]" } else { " [A/B: STEM MIX]" };
 
         let header_str = format!("PREVIEW & MIXER // Status: {} {}", play_icon, ab_mode);
@@ -245,6 +267,7 @@ impl PreviewScreen {
         // Track mixer list
         let mixer_block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.border_focused())
             .title(" Multitrack Stems Mixer ");
 

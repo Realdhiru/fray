@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    widgets::{Block, Borders, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
 
 use fray_core::doctor::{run_diagnostics, DoctorReport};
@@ -35,6 +35,18 @@ impl DoctorScreen {
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        // Responsively center and clamp width
+        let content_width = if area.width > 116 {
+            104
+        } else if area.width > 90 {
+            area.width.saturating_sub(6)
+        } else {
+            area.width
+        };
+
+        let h_offset = (area.width.saturating_sub(content_width)) / 2;
+        let content_area = Rect::new(area.x + h_offset, area.y, content_width, area.height);
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -42,7 +54,7 @@ impl DoctorScreen {
                 Constraint::Min(14),   // Diagnostic report
                 Constraint::Length(3), // Footer
             ])
-            .split(area);
+            .split(content_area);
 
         // Header
         let header_p = Paragraph::new("DOCTOR // Environment & Hardware Diagnostics")
@@ -52,6 +64,7 @@ impl DoctorScreen {
         // Diagnostic Body
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.border_focused())
             .title(" System Health & Provider Readiness ");
 

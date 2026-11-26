@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Widget},
 };
 
 use fray_core::models::manager::ModelManager;
@@ -110,6 +110,18 @@ impl ModelsScreen {
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        // Responsively center and clamp width
+        let content_width = if area.width > 120 {
+            110
+        } else if area.width > 90 {
+            area.width.saturating_sub(6)
+        } else {
+            area.width
+        };
+
+        let h_offset = (area.width.saturating_sub(content_width)) / 2;
+        let content_area = Rect::new(area.x + h_offset, area.y, content_width, area.height);
+
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
@@ -118,7 +130,7 @@ impl ModelsScreen {
                 Constraint::Length(3), // Status message
                 Constraint::Length(3), // Footer
             ])
-            .split(area);
+            .split(content_area);
 
         // Header
         let offline_str = if self.offline_mode { " [OFFLINE MODE]" } else { "" };
@@ -136,6 +148,7 @@ impl ModelsScreen {
         // Left: Model List
         let list_block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.border_focused())
             .title(" Available Registry Models ");
 
@@ -169,6 +182,7 @@ impl ModelsScreen {
         // Right: Model Details
         let details_block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(theme.border_unfocused())
             .title(" Model Specs & Attribution ");
 

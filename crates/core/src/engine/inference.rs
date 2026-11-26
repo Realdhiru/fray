@@ -8,7 +8,7 @@ use crossbeam_channel::Sender;
 use ndarray::Array4;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -229,6 +229,68 @@ impl InferenceEngine {
     }
 }
 
+fn find_onnxruntime_dylib() -> Option<PathBuf> {
+    // 1. Data directory (~/.local/share/fray/lib/)
+    if let Some(d) = dirs::data_dir() {
+        let name = if cfg!(target_os = "windows") {
+            "onnxruntime.dll"
+        } else if cfg!(target_os = "macos") {
+            "libonnxruntime.dylib"
+        } else {
+            "libonnxruntime.so"
+        };
+        let p = d.join("fray").join("lib").join(name);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+
+    // 2. LD_LIBRARY_PATH
+    if let Ok(ld) = std::env::var("LD_LIBRARY_PATH") {
+        for dir in ld.split(':') {
+            let candidate = Path::new(dir).join("libonnxruntime.so");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 3. System common library dirs
+    for dir in &["/usr/lib", "/usr/local/lib", "/lib64", "/usr/lib64"] {
+        let candidate = Path::new(dir).join("libonnxruntime.so");
+        if candidate.exists() {
+            return Some(candidate);
+        }
+    }
+
+    None
+}
+
+fn init_ort_env() -> Result<ort::environment::Environment, InferenceError> {
+    if let Some(dylib_path) = find_onnxruntime_dylib() {
+        if let Ok(builder) = ort::init_from(&dylib_path) {
+            return builder
+                .with_name("fray")
+                .build()
+                .map_err(|e| InferenceError::Ort(e.to_string()));
+        }
+    }
+
+    let res = std::panic::catch_unwind(|| {
+        ort::init()
+            .with_name("fray")
+            .build()
+    });
+
+    match res {
+        Ok(Ok(env)) => Ok(env),
+        Ok(Err(e)) => Err(InferenceError::Ort(e.to_string())),
+        Err(_) => Err(InferenceError::Ort(
+            "ONNX Runtime library (libonnxruntime.so) could not be loaded. Please ensure onnxruntime is installed or run fray doctor.".to_string()
+        )),
+    }
+}
+
 fn create_session(
     model_path: &str,
     provider: ExecutionProvider,
@@ -237,10 +299,13 @@ fn create_session(
         return Ok((None, ExecutionProvider::Cpu));
     }
 
-    let env = ort::init()
-        .with_name("fray")
-        .build()
-        .map_err(|e| InferenceError::Ort(e.to_string()))?;
+    let env = match init_ort_env() {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!("ONNX Runtime initialization failed: {}. Continuing in DSP test mode.", e);
+            return Ok((None, ExecutionProvider::Cpu));
+        }
+    };
 
     // Try requested provider first
     if provider.is_accelerator() {

@@ -279,12 +279,12 @@ fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
     let model_mgr = ModelManager::new(false);
 
     let primary_model_id = match args.mode {
-        CliPipelineMode::Karaoke => "mel_band_roformer_karaoke",
-        CliPipelineMode::Instrumental => "bs_roformer_vocals_124",
-        CliPipelineMode::FourStem => "htdemucs_4stem",
-        CliPipelineMode::Acapella => "bs_roformer_vocals_124",
-        CliPipelineMode::SoloMute => "mdx23c_guitar",
-        CliPipelineMode::Cleanup => "mel_band_roformer_dereverb",
+        CliPipelineMode::Karaoke => "mel-band-roformer-karaoke",
+        CliPipelineMode::Instrumental => "bs-roformer-vocals-124",
+        CliPipelineMode::FourStem => "htdemucs-ft-4stem",
+        CliPipelineMode::Acapella => "bs-roformer-vocals-124",
+        CliPipelineMode::SoloMute => "mdx23c-guitar",
+        CliPipelineMode::Cleanup => "mel-band-roformer-dereverb",
     };
 
     let model_entry = registry

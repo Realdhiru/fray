@@ -75,6 +75,7 @@ pub struct App {
     pub original_track: Option<MixerTrack>,
     pub sample_rate: u32,
     pub residual_null_db: f32,
+    pub tick: usize,
 }
 
 impl App {
@@ -109,11 +110,13 @@ impl App {
             original_track: None,
             sample_rate: 44100,
             residual_null_db: 0.0,
+            tick: 0,
         }
     }
 
     pub fn run(&mut self, guard: &mut TerminalGuard) -> std::io::Result<()> {
         while !self.should_quit && !guard.is_interrupted() {
+            self.tick = self.tick.wrapping_add(1);
             while let Ok(msg) = self.worker_rx.try_recv() {
                 self.handle_worker_message(msg);
             }
@@ -441,12 +444,12 @@ impl App {
                 let model_mgr = ModelManager::new(false);
 
                 let primary_model_id = match mode {
-                    PipelineMode::Karaoke => "mel_band_roformer_karaoke",
-                    PipelineMode::Instrumental => "bs_roformer_vocals_124",
-                    PipelineMode::FourStem => "htdemucs_4stem",
-                    PipelineMode::Acapella => "bs_roformer_vocals_124",
-                    PipelineMode::SoloMute => "mdx23c_guitar",
-                    PipelineMode::Cleanup => "mel_band_roformer_dereverb",
+                    PipelineMode::Karaoke => "mel-band-roformer-karaoke",
+                    PipelineMode::Instrumental => "bs-roformer-vocals-124",
+                    PipelineMode::FourStem => "htdemucs-ft-4stem",
+                    PipelineMode::Acapella => "bs-roformer-vocals-124",
+                    PipelineMode::SoloMute => "mdx23c-guitar",
+                    PipelineMode::Cleanup => "mel-band-roformer-dereverb",
                 };
 
                 let model_entry = registry
@@ -569,11 +572,11 @@ impl App {
 
     fn render_screen(&self, area: Rect, buf: &mut Buffer) {
         match &self.screen {
-            AppScreen::Home(s) => s.render(area, buf, &self.theme),
-            AppScreen::Probe(s) => s.render(area, buf, &self.theme),
+            AppScreen::Home(s) => s.render(area, buf, &self.theme, self.tick),
+            AppScreen::Probe(s) => s.render(area, buf, &self.theme, self.tick),
             AppScreen::Options(s) => s.render(area, buf, &self.theme),
-            AppScreen::Run(s) => s.render(area, buf, &self.theme),
-            AppScreen::Preview(s) => s.render(area, buf, &self.theme),
+            AppScreen::Run(s) => s.render(area, buf, &self.theme, self.tick),
+            AppScreen::Preview(s) => s.render(area, buf, &self.theme, self.tick),
             AppScreen::Save(s) => s.render(area, buf, &self.theme),
             AppScreen::Models(s) => s.render(area, buf, &self.theme),
             AppScreen::Settings(s) => s.render(area, buf, &self.theme),
