@@ -1,5 +1,5 @@
 //! Home screen: input prompt, paste handling, recent history, file browser, clipboard detection,
-//! responsive centering, and fluid TUI animations.
+//! responsive centering, interactive pipeline DAG selector, and fluid TUI animations.
 
 use std::fs;
 use std::path::PathBuf;
@@ -11,12 +11,22 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Widget},
 };
 
+use crate::screens::options::PipelineMode;
 use crate::theme::Theme;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeFocus {
+    Input,
+    Pipelines,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HomeAction {
     None,
-    Submit(String),
+    Submit {
+        input: String,
+        mode: PipelineMode,
+    },
     OpenModels,
     OpenSettings,
     OpenDoctor,
@@ -34,6 +44,40 @@ pub struct HomeScreen {
     pub browser_entries: Vec<PathBuf>,
     pub browser_selected: usize,
     pub clipboard_hint: Option<String>,
+    pub focus: HomeFocus,
+    pub selected_pipeline_idx: usize,
+}
+
+/// Retrieve text from system clipboard with cross-platform fallback (Wayland / X11 / arboard)
+pub fn get_system_clipboard() -> Option<String> {
+    if let Ok(mut cb) = arboard::Clipboard::new() {
+        if let Ok(text) = cb.get_text() {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(output) = std::process::Command::new("wl-paste").arg("-n").output() {
+            if output.status.success() {
+                let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+        if let Ok(output) = std::process::Command::new("xclip").args(["-selection", "clipboard", "-o"]).output() {
+            if output.status.success() {
+                let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+    }
+    None
 }
 
 impl HomeScreen {
@@ -49,6 +93,8 @@ impl HomeScreen {
             browser_entries: Vec::new(),
             browser_selected: 0,
             clipboard_hint: None,
+            focus: HomeFocus::Input,
+            selected_pipeline_idx: 0,
         };
         screen.refresh_browser();
         screen.check_clipboard();
@@ -62,18 +108,10 @@ impl HomeScreen {
     }
 
     pub fn check_clipboard(&mut self) {
-        if let Ok(mut clipboard) = arboard::Clipboard::new() {
-            if let Ok(text) = clipboard.get_text() {
-                let trimmed = text.trim();
-                if trimmed.starts_with("http://")
-                    || trimmed.starts_with("https://")
-                    || trimmed.starts_with("www.")
-                {
-                    self.clipboard_hint = Some(trimmed.to_string());
-                } else {
-                    self.clipboard_hint = None;
-                }
-            }
+        if let Some(text) = get_system_clipboard() {
+            self.clipboard_hint = Some(text);
+        } else {
+            self.clipboard_hint = None;
         }
     }
 
@@ -141,7 +179,10 @@ impl HomeScreen {
                             self.input = entry.to_string_lossy().to_string();
                             self.cursor_idx = self.input.len();
                             self.browser_active = false;
-                            return HomeAction::Submit(self.input.clone());
+                            return HomeAction::Submit {
+                                input: self.input.clone(),
+                                mode: PipelineMode::all()[self.selected_pipeline_idx],
+                            };
                         }
                     }
                 }
@@ -150,9 +191,83 @@ impl HomeScreen {
             return HomeAction::None;
         }
 
+        // Global Ctrl+C handler
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return HomeAction::Quit;
+        }
+
+        // Global Paste handler: Ctrl+V or Shift+Insert
+        if (matches!(key.code, KeyCode::Char('v') | KeyCode::Char('V'))
+            && key.modifiers.contains(KeyModifiers::CONTROL))
+            || (key.code == KeyCode::Insert && key.modifiers.contains(KeyModifiers::SHIFT))
+        {
+            if let Some(clip) = get_system_clipboard() {
+                self.handle_paste(&clip);
+                self.focus = HomeFocus::Input;
+            }
+            return HomeAction::None;
+        }
+
+        // Sub-navigation when Separation Pipelines card is focused
+        if self.focus == HomeFocus::Pipelines {
+            match key.code {
+                KeyCode::Tab | KeyCode::Esc => {
+                    self.focus = HomeFocus::Input;
+                    return HomeAction::None;
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    if self.selected_pipeline_idx > 0 {
+                        self.selected_pipeline_idx -= 1;
+                    }
+                    return HomeAction::None;
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    if self.selected_pipeline_idx + 1 < PipelineMode::all().len() {
+                        self.selected_pipeline_idx += 1;
+                    }
+                    return HomeAction::None;
+                }
+                KeyCode::Char(c @ '1'..='6') => {
+                    let idx = (c as usize).saturating_sub('1' as usize);
+                    if idx < PipelineMode::all().len() {
+                        self.selected_pipeline_idx = idx;
+                    }
+                    return HomeAction::None;
+                }
+                KeyCode::Enter => {
+                    if !self.input.trim().is_empty() {
+                        let sanitized = sanitize_input(&self.input);
+                        return HomeAction::Submit {
+                            input: sanitized,
+                            mode: PipelineMode::all()[self.selected_pipeline_idx],
+                        };
+                    } else {
+                        self.focus = HomeFocus::Input;
+                        return HomeAction::None;
+                    }
+                }
+                KeyCode::Char('q') => return HomeAction::Quit,
+                KeyCode::Char('m') => return HomeAction::OpenModels,
+                KeyCode::Char(',') => return HomeAction::OpenSettings,
+                KeyCode::Char('d') => return HomeAction::OpenDoctor,
+                KeyCode::Char('b') => {
+                    self.browser_active = true;
+                    self.refresh_browser();
+                    return HomeAction::None;
+                }
+                _ => {}
+            }
+        }
+
+        // Focus is HomeFocus::Input
         match key.code {
-            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                HomeAction::Quit
+            KeyCode::Tab => {
+                self.focus = HomeFocus::Pipelines;
+                HomeAction::None
+            }
+            KeyCode::Down if self.input.is_empty() => {
+                self.focus = HomeFocus::Pipelines;
+                HomeAction::None
             }
             KeyCode::Char('q') if self.input.is_empty() => HomeAction::Quit,
             KeyCode::Char('m') if self.input.is_empty() => HomeAction::OpenModels,
@@ -164,9 +279,16 @@ impl HomeScreen {
                 self.refresh_browser();
                 HomeAction::None
             }
+            KeyCode::Char(c @ '1'..='6') if self.input.is_empty() => {
+                let idx = (c as usize).saturating_sub('1' as usize);
+                if idx < PipelineMode::all().len() {
+                    self.selected_pipeline_idx = idx;
+                }
+                HomeAction::None
+            }
             KeyCode::Char('c') if self.input.is_empty() && self.clipboard_hint.is_some() => {
-                if let Some(ref url) = self.clipboard_hint {
-                    self.input = url.clone();
+                if let Some(ref text) = self.clipboard_hint {
+                    self.input = text.clone();
                     self.cursor_idx = self.input.len();
                 }
                 HomeAction::None
@@ -174,7 +296,10 @@ impl HomeScreen {
             KeyCode::Enter => {
                 if !self.input.trim().is_empty() {
                     let sanitized = sanitize_input(&self.input);
-                    HomeAction::Submit(sanitized)
+                    HomeAction::Submit {
+                        input: sanitized,
+                        mode: PipelineMode::all()[self.selected_pipeline_idx],
+                    }
                 } else {
                     HomeAction::None
                 }
@@ -283,18 +408,23 @@ impl HomeScreen {
         }
 
         // 2. Compact Input Box (Height: 3)
+        let is_input_focused = !self.browser_active && self.focus == HomeFocus::Input;
         let input_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(if self.browser_active {
-                theme.border_unfocused()
-            } else {
+            .border_style(if is_input_focused {
                 theme.border_focused()
+            } else {
+                theme.border_unfocused()
             })
-            .title(" ❯ Source Media (File path or YouTube / SoundCloud URL) ");
+            .title(if is_input_focused {
+                " ❯ Source Media or Song Title [Ctrl+V to Paste • Tab for Pipeline] "
+            } else {
+                " Source Media or Song Title [Tab / Click to Focus] "
+            });
 
         let mut inner_input = self.input.clone();
-        if !self.browser_active {
+        if is_input_focused {
             if self.cursor_idx <= inner_input.len() {
                 // Animated pulse cursor
                 let cursor_char = if (tick / 6) % 2 == 0 { '█' } else { '▏' };
@@ -303,7 +433,7 @@ impl HomeScreen {
         }
 
         let input_content = if self.input.is_empty() && !self.browser_active {
-            "Paste URL or audio path... (Press [b] to browse local files)".to_string()
+            "Type song name (e.g. 'no. no. no. NAOKO GUSHIMA'), paste URL with Ctrl+V, or [b] to browse...".to_string()
         } else {
             inner_input
         };
@@ -326,9 +456,14 @@ impl HomeScreen {
                     .borders(Borders::ALL)
                     .border_type(BorderType::Rounded)
                     .border_style(theme.selected())
-                    .title(" Detected Remote Media in Clipboard ");
+                    .title(" Clipboard Detected [Press 'c' or Ctrl+V to Use] ");
 
-                let clip_text = format!(" [c] Press 'c' to paste detected link: {}", clip);
+                let truncated_clip = if clip.len() > 64 {
+                    format!("{}...", &clip[..61])
+                } else {
+                    clip.clone()
+                };
+                let clip_text = format!(" [c / Ctrl+V] Quick Paste: {}", truncated_clip);
                 let clip_p = Paragraph::new(clip_text)
                     .style(theme.text())
                     .block(clip_block);
@@ -336,7 +471,7 @@ impl HomeScreen {
             }
         }
 
-        // 4. Center Area: File Browser or Responsive Cards
+        // 4. Center Area: File Browser or Interactive Cards
         if self.browser_active {
             let browser_block = Block::default()
                 .borders(Borders::ALL)
@@ -368,35 +503,71 @@ impl HomeScreen {
         } else {
             let sub_chunks = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+                .constraints([Constraint::Percentage(54), Constraint::Percentage(46)])
                 .split(chunks[3]);
 
-            // Left Card: Separation Pipelines & Stems
+            // Left Card: Interactive Separation Pipelines DAG Selector
+            let is_pipelines_focused = self.focus == HomeFocus::Pipelines;
             let recipes_block = Block::default()
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
-                .border_style(theme.border_unfocused())
-                .title(" Separation DAG Pipelines ");
+                .border_style(if is_pipelines_focused {
+                    theme.border_focused()
+                } else {
+                    theme.border_unfocused()
+                })
+                .title(if is_pipelines_focused {
+                    " ❯ Separation DAG Pipelines [Up/Down / 1-6 Select • Tab Input] "
+                } else {
+                    " Separation DAG Pipelines [Tab to Select • 1-6 Direct] "
+                });
 
-            let recipes = vec![
-                "  1. Karaoke".to_string(),
-                "     Lead Vocals, Backing Harmonies, Instrumental".to_string(),
-                "  2. Instrumental".to_string(),
-                "     Dedicated vs Invert Cancellation Blend Slider".to_string(),
-                "  3. 4-Stem".to_string(),
-                "     Vocals, Drums, Bass, Other Remainder".to_string(),
-                "  4. Acapella".to_string(),
-                "     Dry Lead Vocal Alone + Optional De-reverb".to_string(),
-                "  5. Solo / Mute".to_string(),
-                "     Guitar, Piano, Bass Solo or Mute Mix".to_string(),
-                "  6. Cleanup".to_string(),
-                "     De-reverb, Denoise, Spoken-word Clarity".to_string(),
-            ];
+            let pipelines = PipelineMode::all();
+            let items: Vec<ListItem> = pipelines
+                .iter()
+                .enumerate()
+                .map(|(i, &mode)| {
+                    let is_selected = i == self.selected_pipeline_idx;
+                    let bullet = if is_selected { "●" } else { "○" };
+                    let prefix = if is_pipelines_focused && is_selected {
+                        "❯ "
+                    } else {
+                        "  "
+                    };
+                    let (desc1, desc2) = match mode {
+                        PipelineMode::Karaoke => ("1. Karaoke", "Lead Vocals, Backing Harmonies, Instrumental"),
+                        PipelineMode::Instrumental => ("2. Instrumental", "Dedicated vs Invert Cancellation Blend"),
+                        PipelineMode::FourStem => ("3. 4-Stem", "Vocals, Drums, Bass, Other Remainder"),
+                        PipelineMode::Acapella => ("4. Acapella", "Dry Lead Vocal Alone + Optional De-reverb"),
+                        PipelineMode::SoloMute => ("5. Solo / Mute", "Guitar, Piano, Bass Solo or Mute Mix"),
+                        PipelineMode::Cleanup => ("6. Cleanup", "De-reverb, Denoise, Spoken-word Clarity"),
+                    };
 
-            let recipes_p = Paragraph::new(recipes.join("\n"))
-                .style(theme.text())
-                .block(recipes_block);
-            recipes_p.render(sub_chunks[0], buf);
+                    let title_style = if is_selected {
+                        theme.highlight()
+                    } else {
+                        theme.text()
+                    };
+                    let sub_style = if is_selected {
+                        theme.selected()
+                    } else {
+                        theme.dim()
+                    };
+
+                    let active_tag = if is_selected { " (Active)" } else { "" };
+                    ListItem::new(vec![
+                        ratatui::text::Line::from(vec![
+                            ratatui::text::Span::styled(format!("{}[{}] {}{}", prefix, bullet, desc1, active_tag), title_style),
+                        ]),
+                        ratatui::text::Line::from(vec![
+                            ratatui::text::Span::styled(format!("      {}", desc2), sub_style),
+                        ]),
+                    ])
+                })
+                .collect();
+
+            let list = List::new(items).block(recipes_block);
+            list.render(sub_chunks[0], buf);
 
             // Right Card: System Engine & Capabilities
             let engine_block = Block::default()
@@ -429,8 +600,10 @@ impl HomeScreen {
         // 5. Footer / Keybindings
         let footer_text = if self.browser_active {
             " [Up/Down, j/k] Navigate │ [Enter/l] Open │ [Backspace/h] Parent Dir │ [Esc] Close Browser"
+        } else if self.focus == HomeFocus::Pipelines {
+            " [Up/Down, j/k] Change Pipeline │ [1-6] Direct Select │ [Enter/Tab/Esc] Focus Input │ [q] Quit"
         } else {
-            " [Enter] Probe & Start │ [b] Browse │ [m] Models │ [d] Doctor │ [,] Settings │ [?] Help │ [q] Quit"
+            " [Enter] Start │ [Ctrl+V] Paste │ [Tab/1-6] Pipeline │ [b] Browse │ [m] Models │ [d] Doctor │ [q] Quit"
         };
 
         let footer_p = Paragraph::new(footer_text).style(theme.dim());

@@ -76,6 +76,7 @@ pub struct App {
     pub sample_rate: u32,
     pub residual_null_db: f32,
     pub tick: usize,
+    pub selected_pipeline_mode: Option<PipelineMode>,
 }
 
 impl App {
@@ -111,6 +112,7 @@ impl App {
             sample_rate: 44100,
             residual_null_db: 0.0,
             tick: 0,
+            selected_pipeline_mode: None,
         }
     }
 
@@ -184,14 +186,15 @@ impl App {
             AppScreen::Home(home) => {
                 match home.handle_key(key) {
                     HomeAction::None => {}
-                    HomeAction::Submit(path_or_url) => {
+                    HomeAction::Submit { input, mode } => {
+                        self.selected_pipeline_mode = Some(mode);
                         let tx = self.worker_tx.clone();
-                        let p = path_or_url.clone();
+                        let p = input.clone();
                         std::thread::spawn(move || {
                             let res = probe_or_download_and_probe(&p).map_err(|e| e.to_string());
                             let _ = tx.send(WorkerMessage::ProbeComplete(res));
                         });
-                        self.screen = AppScreen::Probe(ProbeScreen::new(path_or_url));
+                        self.screen = AppScreen::Probe(ProbeScreen::new(input));
                     }
                     HomeAction::OpenModels => {
                         self.previous_screen = Some(Box::new(std::mem::replace(&mut self.screen, AppScreen::Models(ModelsScreen::new()))));
@@ -215,7 +218,11 @@ impl App {
                     ProbeAction::None => {}
                     ProbeAction::ProceedToOptions => {
                         if let Some(ref p) = self.current_probe {
-                            self.screen = AppScreen::Options(OptionsScreen::new(p.clone()));
+                            let mut opt = OptionsScreen::new(p.clone());
+                            if let Some(mode) = self.selected_pipeline_mode {
+                                opt.mode = mode;
+                            }
+                            self.screen = AppScreen::Options(opt);
                         }
                     }
                     ProbeAction::Back => {
@@ -677,17 +684,19 @@ impl App {
 }
 
 fn probe_or_download_and_probe(path_or_url: &str) -> Result<MediaProbe, String> {
-    if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
+    let path = std::path::Path::new(path_or_url);
+    if path.exists() {
+        probe_file(path_or_url).map_err(|e| format!("Probe error: {}", e))
+    } else {
+        // Either a remote URL or a YouTube search query
         let ytdlp = YtDlpManager::new();
         let cache_dir = dirs::cache_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("fray")
             .join("downloads");
         let _ = std::fs::create_dir_all(&cache_dir);
-        let downloaded = ytdlp.download_audio(path_or_url, &cache_dir).map_err(|e| format!("Download error: {}", e))?;
+        let downloaded = ytdlp.download_audio(path_or_url, &cache_dir).map_err(|e| format!("Download/Search error: {}", e))?;
         probe_file(&downloaded).map_err(|e| format!("Probe error: {}", e))
-    } else {
-        probe_file(path_or_url).map_err(|e| format!("Probe error: {}", e))
     }
 }
 

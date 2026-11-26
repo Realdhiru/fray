@@ -207,10 +207,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
     let start_time = Instant::now();
 
-    // 1. Resolve source audio (download if URL)
-    let local_path = if args.input.starts_with("http://") || args.input.starts_with("https://") {
+    // 1. Resolve source audio (download/search if remote URL or non-file query)
+    let local_path = if !PathBuf::from(&args.input).exists() {
         if !args.json {
-            println!("Downloading remote media via yt-dlp: {}", args.input);
+            println!("Resolving / searching media via yt-dlp: {}", args.input);
         }
         let ytdlp = YtDlpManager::new();
         let cache_dir = dirs::cache_dir()

@@ -115,16 +115,22 @@ impl YtDlpManager {
         }
     }
 
-    /// Extract audio from URL with safe argument arrays.
+    /// Extract audio from URL or search query with safe argument arrays.
     /// Prefers m4a/aac so symphonia can decode pure-Rust without ffmpeg.
     pub fn download_audio(
         &self,
-        url: &str,
+        url_or_query: &str,
         output_dir: &Path,
     ) -> Result<PathBuf, YtDlpError> {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Err(YtDlpError::InvalidUrl(url.to_string()));
-        }
+        let trimmed = url_or_query.trim();
+        let target = if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.starts_with("ytsearch") {
+            trimmed.to_string()
+        } else if !Path::new(trimmed).exists() {
+            // Treat song title or text query as YouTube top match search
+            format!("ytsearch1:{}", trimmed)
+        } else {
+            return Err(YtDlpError::InvalidUrl(url_or_query.to_string()));
+        };
 
         let yt_path = match self.locate_ytdlp() {
             Some(p) => p,
@@ -143,7 +149,7 @@ impl YtDlpManager {
             "--no-warnings",
             "-o", out_template.to_str().unwrap_or(""),
             "--print", "after_move:filepath",
-            url,
+            &target,
         ]);
 
         let output = cmd.output().map_err(|e| YtDlpError::ExtractionFailed(e.to_string()))?;
@@ -159,7 +165,7 @@ impl YtDlpManager {
                     "-f", format_spec,
                     "-o", out_template.to_str().unwrap_or(""),
                     "--print", "after_move:filepath",
-                    url,
+                    &target,
                 ])
                 .output()
                 .map_err(|e| YtDlpError::ExtractionFailed(e.to_string()))?;
