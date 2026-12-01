@@ -2,7 +2,6 @@
 
 pub mod audio;
 pub mod benchmark;
-pub mod cache;
 pub mod doctor;
 pub mod downloader;
 pub mod dsp;
