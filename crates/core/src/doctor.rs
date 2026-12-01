@@ -39,7 +39,7 @@ pub fn run_diagnostics() -> DoctorReport {
     });
 
     if !ytdlp_installed {
-        fixes.push("yt-dlp is not yet installed. fray will automatically fetch it on first URL input, or run `fray update`.".to_string());
+        fixes.push("yt-dlp is not in system PATH or ~/.local/share/fray/bin (apps like Parabolic bundle yt-dlp privately). fray automatically downloads standalone yt-dlp on first URL/search input, or run `fray update`.".to_string());
     }
 
     // Check ffmpeg

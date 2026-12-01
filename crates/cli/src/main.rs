@@ -18,7 +18,7 @@ use fray_core::engine::memory::QualityPreset;
 use fray_core::engine::provider::{detect_hardware, ExecutionProvider};
 use fray_core::models::manager::ModelManager;
 use fray_core::models::registry::ModelRegistry;
-use fray_core::pipeline::recipes::execute_pipeline;
+use fray_core::pipeline::recipes::execute_full_separation;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -61,9 +61,9 @@ struct RunCommand {
     #[arg(value_name = "INPUT")]
     input: String,
 
-    /// Pipeline DAG recipe
-    #[arg(short, long, value_enum, default_value_t = CliPipelineMode::Karaoke)]
-    mode: CliPipelineMode,
+    /// Stem separation engine model
+    #[arg(short, long, value_enum, default_value_t = CliEngine::Htdemucs6s)]
+    engine: CliEngine,
 
     /// Quality / speed tier preset
     #[arg(short, long, value_enum, default_value_t = CliPreset::Balanced)]
@@ -138,13 +138,13 @@ struct UninstallCommand {
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-enum CliPipelineMode {
-    Karaoke,
-    Instrumental,
-    FourStem,
-    Acapella,
-    SoloMute,
-    Cleanup,
+enum CliEngine {
+    #[value(name = "htdemucs-6s")]
+    Htdemucs6s,
+    #[value(name = "bs-roformer-6s")]
+    BsRoformer6s,
+    #[value(name = "htdemucs-4s")]
+    Htdemucs4s,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -266,25 +266,13 @@ fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
         CliPreset::Studio => QualityPreset::Studio,
     };
 
-    let recipe_id = match args.mode {
-        CliPipelineMode::Karaoke => "karaoke",
-        CliPipelineMode::Instrumental => "instrumental",
-        CliPipelineMode::FourStem => "four_stem",
-        CliPipelineMode::Acapella => "acapella",
-        CliPipelineMode::SoloMute => "solo_mute",
-        CliPipelineMode::Cleanup => "cleanup",
-    };
-
     let registry = ModelRegistry::load_local();
     let model_mgr = ModelManager::new(false);
 
-    let primary_model_id = match args.mode {
-        CliPipelineMode::Karaoke => "mel-band-roformer-karaoke",
-        CliPipelineMode::Instrumental => "bs-roformer-vocals-124",
-        CliPipelineMode::FourStem => "htdemucs-ft-4stem",
-        CliPipelineMode::Acapella => "bs-roformer-vocals-124",
-        CliPipelineMode::SoloMute => "mdx23c-guitar",
-        CliPipelineMode::Cleanup => "mel-band-roformer-dereverb",
+    let primary_model_id = match args.engine {
+        CliEngine::Htdemucs6s => "htdemucs-6s",
+        CliEngine::BsRoformer6s => "bs-roformer-sw-6stem",
+        CliEngine::Htdemucs4s => "htdemucs-4stem",
     };
 
     let model_entry = registry
@@ -302,6 +290,8 @@ fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
         file_hash: md5_hash(local_path.to_string_lossy().as_bytes()),
         chunk_samples: model_entry.chunk_size,
         sample_rate: decoded.probe.sample_rate,
+        model_sample_rate: model_entry.sample_rate,
+        num_stems: model_entry.stems.len(),
         preset,
         requested_provider: provider,
         is_trial_run: args.trial,
@@ -337,11 +327,10 @@ fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let pipeline_res = execute_pipeline(
-        recipe_id,
+    let pipeline_res = execute_full_separation(
+        model_entry,
         &decoded,
         &engine,
-        &registry,
         &params,
         Some(&prog_tx),
         &cancel,
@@ -389,7 +378,7 @@ fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
         timestamp_utc: format!("{}", start_time.elapsed().as_secs()),
         source_path: local_path.to_string_lossy().to_string(),
         source_sha256: md5_hash(local_path.to_string_lossy().as_bytes()),
-        pipeline_mode: recipe_id.to_string(),
+        pipeline_mode: model_entry.id.clone(),
         quality_preset: preset.id().to_string(),
         provider_used: pipeline_res.provider_used,
         models: vec![ModelAuditInfo {
@@ -417,7 +406,7 @@ fn handle_run(args: RunCommand) -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
         println!("\nSeparation completed in {:.2}s!", start_time.elapsed().as_secs_f32());
-        println!("Reconstruction Null Residual: {:.1} dB SNR", pipeline_res.residual_null_db);
+        println!("Null Test Residual Error: {:.1} dB (lower = closer sum to original)", pipeline_res.residual_null_db);
         println!("Output files saved to: {}", out_dir.display());
         for p in saved_paths {
             println!("  * {}", p.display());

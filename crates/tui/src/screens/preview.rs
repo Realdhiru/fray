@@ -1,17 +1,18 @@
-//! Preview / Live Mixer screen: multitrack mixer, stem gain/mute/solo,
-//! A/B reference toggle, waveform seek, and karaoke backing harmony blend slider.
+//! Preview / Studio Mixer screen: individual instrument control with mouse-clickable
+//! Mute, Solo, Volume Sliders (0-200%), clickable Waveform Seekbar, and Transport buttons.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
+    text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph, Widget},
 };
 
 use fray_core::audio::playback::{AudioPlayer, MixerTrack};
 
 use crate::theme::Theme;
-use crate::widgets::meter::LevelMeter;
+use crate::widgets::ui::{draw_button, rect_contains, HitMap};
 use crate::widgets::waveform::WaveformWidget;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +23,24 @@ pub enum PreviewAction {
     Back,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MixerHit {
+    PlayPause,
+    SeekBack,
+    SeekForward,
+    ResetMix,
+    ToggleAB,
+    Waveform(Rect),
+    TrackSelect(usize),
+    TrackMute(usize),
+    TrackSolo(usize),
+    TrackVolDown(usize),
+    TrackVolUp(usize),
+    TrackSlider(usize, Rect),
+    BackOptions,
+    GoSave,
+}
+
 pub struct PreviewScreen {
     pub stems: Vec<MixerTrack>,
     pub original_track: Option<MixerTrack>,
@@ -29,9 +48,9 @@ pub struct PreviewScreen {
     pub selected_track: usize,
     pub original_peaks: Vec<f32>,
     pub sample_rate: u32,
-    pub backing_vocal_gain_db: f32,
-    pub invert_blend: f32,
     pub loop_points: Option<(f64, f64)>,
+    pub hover_pos: Option<(u16, u16)>,
+    hits: HitMap<MixerHit>,
 }
 
 impl PreviewScreen {
@@ -60,9 +79,55 @@ impl PreviewScreen {
             selected_track: 0,
             original_peaks,
             sample_rate,
-            backing_vocal_gain_db: 0.0,
-            invert_blend: 0.0,
             loop_points: None,
+            hover_pos: None,
+            hits: HitMap::new(),
+        }
+    }
+
+    /// Snapshot live mixer gains, mutes, and solos into owned MixerTracks (for exporting Custom Mix).
+    pub fn snapshot_tracks(&self) -> Vec<MixerTrack> {
+        if let Some(ref player) = self.player {
+            let lock = player.state();
+            let state = lock.read();
+            return state.tracks.clone();
+        }
+        self.stems.clone()
+    }
+
+    fn adjust_gain(&self, track_idx: usize, delta_lin: f32) {
+        if let Some(ref player) = self.player {
+            let current = {
+                let lock = player.state();
+                let state = lock.read();
+                state.tracks.get(track_idx).map(|t| t.gain).unwrap_or(1.0)
+            };
+            let next = (current + delta_lin).clamp(0.0, 2.0);
+            player.set_stem_gain(track_idx, next);
+        }
+    }
+
+    fn set_gain_from_slider(&self, track_idx: usize, slider_rect: Rect, click_col: u16) {
+        if slider_rect.width <= 1 {
+            return;
+        }
+        let rel = click_col.saturating_sub(slider_rect.x) as f32;
+        let frac = (rel / (slider_rect.width - 1) as f32).clamp(0.0, 1.0);
+        // Map slider 0..1 linearly to 0%..200% (0.0 .. 2.0 gain)
+        let gain = (frac * 2.0).clamp(0.0, 2.0);
+        if let Some(ref player) = self.player {
+            player.set_stem_gain(track_idx, gain);
+        }
+    }
+
+    fn seek_from_waveform(&self, wave_rect: Rect, click_col: u16) {
+        if wave_rect.width <= 1 {
+            return;
+        }
+        let rel = click_col.saturating_sub(wave_rect.x) as f64;
+        let ratio = (rel / (wave_rect.width - 1) as f64).clamp(0.0, 1.0);
+        if let Some(ref player) = self.player {
+            player.seek_to_ratio(ratio);
         }
     }
 
@@ -73,115 +138,27 @@ impl PreviewScreen {
                     player.toggle_play();
                 }
             }
-            KeyCode::Left | KeyCode::Char('h') => {
-                if let Some(ref player) = self.player {
-                    let st = player.state();
-                    let (cur_frame, sr) = {
-                        let lock = st.read();
-                        (lock.playhead_frame, lock.sample_rate)
-                    };
-                    let cur_secs = cur_frame as f64 / sr as f64;
-                    player.seek_to_seconds((cur_secs - 5.0).max(0.0));
-                }
-            }
-            KeyCode::Right | KeyCode::Char('l') => {
-                if let Some(ref player) = self.player {
-                    let st = player.state();
-                    let (cur_frame, sr) = {
-                        let lock = st.read();
-                        (lock.playhead_frame, lock.sample_rate)
-                    };
-                    let cur_secs = cur_frame as f64 / sr as f64;
-                    player.seek_to_seconds(cur_secs + 5.0);
-                }
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 if self.selected_track > 0 {
                     self.selected_track -= 1;
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down => {
                 if self.selected_track + 1 < self.stems.len() {
                     self.selected_track += 1;
                 }
             }
-            KeyCode::Char('m') => {
-                if let Some(ref player) = self.player {
-                    player.toggle_stem_mute(self.selected_track);
-                }
+            KeyCode::Left => {
+                self.adjust_gain(self.selected_track, -0.10);
             }
-            KeyCode::Char('s') => {
-                if let Some(ref player) = self.player {
-                    player.toggle_stem_solo(self.selected_track);
-                }
+            KeyCode::Right => {
+                self.adjust_gain(self.selected_track, 0.10);
             }
-            KeyCode::Char('+') | KeyCode::Char('=') | KeyCode::Char(']') => {
-                if let Some(ref player) = self.player {
-                    let current_gain = {
-                        let lock = player.state();
-                        let state = lock.read();
-                        state.tracks.get(self.selected_track).map(|t| t.gain).unwrap_or(1.0)
-                    };
-                    player.set_stem_gain(self.selected_track, (current_gain * 1.122).min(2.0));
-                }
+            KeyCode::Char('+') | KeyCode::Char('=') => {
+                self.adjust_gain(self.selected_track, 0.10);
             }
-            KeyCode::Char('-') | KeyCode::Char('_') | KeyCode::Char('[') => {
-                if let Some(ref player) = self.player {
-                    let current_gain = {
-                        let lock = player.state();
-                        let state = lock.read();
-                        state.tracks.get(self.selected_track).map(|t| t.gain).unwrap_or(1.0)
-                    };
-                    player.set_stem_gain(self.selected_track, (current_gain * 0.891).max(0.0));
-                }
-            }
-            KeyCode::Char('a') => {
-                if let Some(ref player) = self.player {
-                    player.toggle_ab();
-                }
-            }
-            KeyCode::Char('v') => {
-                self.backing_vocal_gain_db = (self.backing_vocal_gain_db - 1.5).max(-24.0);
-                if let Some(ref player) = self.player {
-                    let lock = player.state();
-                    let tracks_len = lock.read().tracks.len();
-                    for i in 0..tracks_len {
-                        let is_backing = {
-                            let r = lock.read();
-                            r.tracks[i].name.contains("backing")
-                        };
-                        if is_backing {
-                            let lin = 10.0f32.powf(self.backing_vocal_gain_db / 20.0);
-                            player.set_stem_gain(i, lin);
-                        }
-                    }
-                }
-            }
-            KeyCode::Char('b') => {
-                self.backing_vocal_gain_db = (self.backing_vocal_gain_db + 1.5).min(6.0);
-                if let Some(ref player) = self.player {
-                    let lock = player.state();
-                    let tracks_len = lock.read().tracks.len();
-                    for i in 0..tracks_len {
-                        let is_backing = {
-                            let r = lock.read();
-                            r.tracks[i].name.contains("backing")
-                        };
-                        if is_backing {
-                            let lin = 10.0f32.powf(self.backing_vocal_gain_db / 20.0);
-                            player.set_stem_gain(i, lin);
-                        }
-                    }
-                }
-            }
-            KeyCode::Char('g') => {
-                self.invert_blend = (self.invert_blend - 0.1).max(0.0);
-            }
-            KeyCode::Char('x') => {
-                self.invert_blend = (self.invert_blend + 0.1).min(1.0);
-            }
-            KeyCode::Char('r') => {
-                return PreviewAction::Rerun;
+            KeyCode::Char('-') | KeyCode::Char('_') => {
+                self.adjust_gain(self.selected_track, -0.10);
             }
             KeyCode::Enter => {
                 return PreviewAction::ProceedToSave;
@@ -195,12 +172,134 @@ impl PreviewScreen {
         PreviewAction::None
     }
 
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> PreviewAction {
+        self.hover_pos = Some((mouse.column, mouse.row));
+
+        match mouse.kind {
+            MouseEventKind::ScrollUp => {
+                if let Some(hit) = self.hits.hit(mouse.column, mouse.row) {
+                    if let Some(idx) = hit_track_index(&hit) {
+                        self.selected_track = idx;
+                        self.adjust_gain(idx, 0.05);
+                    }
+                }
+            }
+            MouseEventKind::ScrollDown => {
+                if let Some(hit) = self.hits.hit(mouse.column, mouse.row) {
+                    if let Some(idx) = hit_track_index(&hit) {
+                        self.selected_track = idx;
+                        self.adjust_gain(idx, -0.05);
+                    }
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(hit) = self.hits.hit(mouse.column, mouse.row) {
+                    match hit {
+                        MixerHit::PlayPause => {
+                            if let Some(ref player) = self.player {
+                                player.toggle_play();
+                            }
+                        }
+                        MixerHit::SeekBack => {
+                            if let Some(ref player) = self.player {
+                                let (cur, sr) = {
+                                    let lock = player.state();
+                                    let st = lock.read();
+                                    (st.playhead_frame, st.sample_rate)
+                                };
+                                let secs = cur as f64 / sr.max(1) as f64;
+                                player.seek_to_seconds((secs - 5.0).max(0.0));
+                            }
+                        }
+                        MixerHit::SeekForward => {
+                            if let Some(ref player) = self.player {
+                                let (cur, sr) = {
+                                    let lock = player.state();
+                                    let st = lock.read();
+                                    (st.playhead_frame, st.sample_rate)
+                                };
+                                let secs = cur as f64 / sr.max(1) as f64;
+                                player.seek_to_seconds(secs + 5.0);
+                            }
+                        }
+                        MixerHit::ResetMix => {
+                            if let Some(ref player) = self.player {
+                                player.reset_all_tracks();
+                            }
+                        }
+                        MixerHit::ToggleAB => {
+                            if let Some(ref player) = self.player {
+                                player.toggle_ab();
+                            }
+                        }
+                        MixerHit::Waveform(rect) => {
+                            self.seek_from_waveform(rect, mouse.column);
+                        }
+                        MixerHit::TrackSelect(idx) => {
+                            self.selected_track = idx;
+                        }
+                        MixerHit::TrackMute(idx) => {
+                            self.selected_track = idx;
+                            if let Some(ref player) = self.player {
+                                player.toggle_stem_mute(idx);
+                            }
+                        }
+                        MixerHit::TrackSolo(idx) => {
+                            self.selected_track = idx;
+                            if let Some(ref player) = self.player {
+                                player.toggle_stem_solo(idx);
+                            }
+                        }
+                        MixerHit::TrackVolDown(idx) => {
+                            self.selected_track = idx;
+                            self.adjust_gain(idx, -0.10);
+                        }
+                        MixerHit::TrackVolUp(idx) => {
+                            self.selected_track = idx;
+                            self.adjust_gain(idx, 0.10);
+                        }
+                        MixerHit::TrackSlider(idx, rect) => {
+                            self.selected_track = idx;
+                            self.set_gain_from_slider(idx, rect, mouse.column);
+                        }
+                        MixerHit::BackOptions => return PreviewAction::Back,
+                        MixerHit::GoSave => return PreviewAction::ProceedToSave,
+                    }
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(hit) = self.hits.hit(mouse.column, mouse.row) {
+                    match hit {
+                        MixerHit::TrackSlider(idx, rect) => {
+                            self.selected_track = idx;
+                            self.set_gain_from_slider(idx, rect, mouse.column);
+                        }
+                        MixerHit::Waveform(rect) => {
+                            self.seek_from_waveform(rect, mouse.column);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        PreviewAction::None
+    }
+
+    fn is_hovered(&self, rect: Rect) -> bool {
+        self.hover_pos
+            .map(|(c, r)| rect_contains(rect, c, r))
+            .unwrap_or(false)
+    }
+
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme, tick: usize) {
-        // Responsively center and clamp width
-        let content_width = if area.width > 116 {
-            104
-        } else if area.width > 90 {
-            area.width.saturating_sub(6)
+        self.hits.clear();
+
+        let content_width = if area.width > 124 {
+            114
+        } else if area.width > 94 {
+            area.width.saturating_sub(4)
         } else {
             area.width
         };
@@ -211,19 +310,25 @@ impl PreviewScreen {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3), // Header
-                Constraint::Length(6), // Waveform visualizer & seekbar
-                Constraint::Min(8),    // Stem track list & level meters
-                Constraint::Length(3), // Playback & Mixer status
-                Constraint::Length(3), // Footer keybinds
+                Constraint::Length(2), // Header & Status
+                Constraint::Length(5), // Clickable Waveform Seekbar
+                Constraint::Length(2), // Clickable Transport Bar
+                Constraint::Min(10),   // Individual Instrument Channels
+                Constraint::Length(2), // Bottom Action Buttons
+                Constraint::Length(2), // Footer hint
             ])
             .split(content_area);
 
-        // Header & Playback state
         let (is_playing, is_ab, cur_frame, total_frames, sample_rate) = if let Some(ref p) = self.player {
             let lock = p.state();
             let state = lock.read();
-            (state.is_playing, state.a_b_listen_original, state.playhead_frame, state.total_frames, state.sample_rate)
+            (
+                state.is_playing,
+                state.a_b_listen_original,
+                state.playhead_frame,
+                state.total_frames,
+                state.sample_rate,
+            )
         } else {
             (false, false, 0, 1, self.sample_rate)
         };
@@ -239,54 +344,120 @@ impl PreviewScreen {
         } else {
             "❚❚ PAUSED".to_string()
         };
-        let ab_mode = if is_ab { " [A/B: ORIGINAL]" } else { " [A/B: STEM MIX]" };
+        let ab_mode = if is_ab {
+            "Comparing: ORIGINAL TRACK"
+        } else {
+            "Listening: YOUR CUSTOM STEM MIX"
+        };
 
-        let header_str = format!("PREVIEW & MIXER // Status: {} {}", play_icon, ab_mode);
-        let header_p = Paragraph::new(header_str).style(theme.header());
-        header_p.render(chunks[0], buf);
+        Paragraph::new(format!("STUDIO MIXER // {}  │  {}", play_icon, ab_mode))
+            .style(theme.header())
+            .render(chunks[0], buf);
 
-        // Waveform Visualizer
+        // 1. Clickable Waveform Seekbar
         let cur_time = cur_frame as f64 / sample_rate.max(1) as f64;
         let total_time = total_frames as f64 / sample_rate.max(1) as f64;
-        let frac = if total_time > 0.0 { cur_time / total_time } else { 0.0 };
-
+        let frac = if total_time > 0.0 {
+            cur_time / total_time
+        } else {
+            0.0
+        };
         let time_label = format!(
-            " Time: {:02}:{:02} / {:02}:{:02} ",
+            " Click Waveform to Seek  •  {:02}:{:02} / {:02}:{:02} ",
             (cur_time as u64) / 60,
             (cur_time as u64) % 60,
             (total_time as u64) / 60,
             (total_time as u64) % 60
         );
-
-        let wave_widget = WaveformWidget::new(&self.original_peaks, theme)
+        WaveformWidget::new(&self.original_peaks, theme)
             .cursor(Some(frac))
             .loop_region(self.loop_points)
-            .label(Some(&time_label));
-        wave_widget.render(chunks[1], buf);
+            .label(Some(&time_label))
+            .render(chunks[1], buf);
+        self.hits.push(chunks[1], MixerHit::Waveform(chunks[1]));
 
-        // Track mixer list
+        // 2. Clickable Transport Bar
+        let tr = chunks[2];
+        let tr_max = tr.x + tr.width;
+        let mut tx = tr.x + 1;
+
+        let play_lbl = if is_playing { "❚❚ Pause" } else { "▶ Play" };
+        let r_play = draw_button(
+            buf,
+            tx,
+            tr.y,
+            tr_max,
+            play_lbl,
+            theme.button(is_playing, !is_playing, self.is_hovered(Rect::new(tx, tr.y, 10, 1))),
+        );
+        self.hits.push(r_play, MixerHit::PlayPause);
+        tx = r_play.x + r_play.width + 1;
+
+        let r_rew = draw_button(
+            buf,
+            tx,
+            tr.y,
+            tr_max,
+            "⏪ -5s",
+            theme.button(false, false, self.is_hovered(Rect::new(tx, tr.y, 8, 1))),
+        );
+        self.hits.push(r_rew, MixerHit::SeekBack);
+        tx = r_rew.x + r_rew.width + 1;
+
+        let r_fwd = draw_button(
+            buf,
+            tx,
+            tr.y,
+            tr_max,
+            "⏩ +5s",
+            theme.button(false, false, self.is_hovered(Rect::new(tx, tr.y, 8, 1))),
+        );
+        self.hits.push(r_fwd, MixerHit::SeekForward);
+        tx = r_fwd.x + r_fwd.width + 2;
+
+        let ab_lbl = if is_ab {
+            "A/B: Original (ON)"
+        } else {
+            "A/B: Compare Original"
+        };
+        let r_ab = draw_button(
+            buf,
+            tx,
+            tr.y,
+            tr_max,
+            ab_lbl,
+            theme.button(is_ab, false, self.is_hovered(Rect::new(tx, tr.y, ab_lbl.len() as u16 + 2, 1))),
+        );
+        self.hits.push(r_ab, MixerHit::ToggleAB);
+        tx = r_ab.x + r_ab.width + 2;
+
+        let r_reset = draw_button(
+            buf,
+            tx,
+            tr.y,
+            tr_max,
+            "↺ Reset All 100%",
+            theme.button(false, false, self.is_hovered(Rect::new(tx, tr.y, 17, 1))),
+        );
+        self.hits.push(r_reset, MixerHit::ResetMix);
+
+        // 3. Individual Instrument Stems Mixer
         let mixer_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(theme.border_focused())
-            .title(" Multitrack Stems Mixer ");
-
-        let mixer_inner = mixer_block.inner(chunks[2]);
-        mixer_block.render(chunks[2], buf);
+            .title(" Individual Instruments (Click Mute / Solo / Volume Bar or Scroll Wheel) ");
+        let inner = mixer_block.inner(chunks[3]);
+        mixer_block.render(chunks[3], buf);
 
         let track_count = self.stems.len();
-        if track_count > 0 {
-            let row_height = 2.max(mixer_inner.height / track_count as u16);
+        if track_count > 0 && inner.height > 0 {
+            let row_h = (inner.height / track_count as u16).max(2);
             for (i, track) in self.stems.iter().enumerate() {
-                if (i as u16) * row_height >= mixer_inner.height {
+                let y = inner.y + (i as u16) * row_h;
+                if y >= inner.y + inner.height {
                     break;
                 }
-                let track_area = Rect::new(
-                    mixer_inner.x,
-                    mixer_inner.y + (i as u16) * row_height,
-                    mixer_inner.width,
-                    row_height,
-                );
 
                 let is_sel = i == self.selected_track;
                 let (gain, muted, solo, peak) = if let Some(ref p) = self.player {
@@ -301,46 +472,171 @@ impl PreviewScreen {
                     (track.gain, track.muted, track.solo, track.current_peak)
                 };
 
-                let gain_db = if gain > 0.0001 { 20.0 * gain.log10() } else { -60.0 };
-                let peak_db = if peak > 0.00001 { 20.0 * peak.log10() } else { -60.0 };
+                let row_rect = Rect::new(inner.x, y, inner.width, row_h);
+                self.hits.push(row_rect, MixerHit::TrackSelect(i));
 
-                let sel_indicator = if is_sel { ">" } else { " " };
-                let mute_badge = if muted { "[M]" } else { "[ ]" };
-                let solo_badge = if solo { "[S]" } else { "[ ]" };
+                let mut cx = inner.x + 1;
+                let max_c = inner.x + inner.width;
 
-                let track_label = format!(
-                    "{} {:<16} {} {} {:+4.1} dB",
-                    sel_indicator, track.name, mute_badge, solo_badge, gain_db
+                // Track Name
+                let marker = if is_sel { "❯" } else { " " };
+                let nice_name = capitalize_stem(&track.name);
+                let name_style = if is_sel {
+                    theme.header()
+                } else {
+                    theme.text()
+                };
+                buf.set_string(cx, y, format!("{} {:<9}", marker, nice_name), name_style);
+                cx += 12;
+
+                // [ Mute ] button
+                let mute_lbl = if muted { "MUTED" } else { "Mute" };
+                let r_mute = draw_button(
+                    buf,
+                    cx,
+                    y,
+                    max_c,
+                    mute_lbl,
+                    theme.button_danger(muted, self.is_hovered(Rect::new(cx, y, 7, 1))),
                 );
+                self.hits.push(r_mute, MixerHit::TrackMute(i));
+                cx = r_mute.x + r_mute.width + 1;
 
-                let meter = LevelMeter::new(&track_label, peak_db, theme);
-                meter.render(track_area, buf);
+                // [ Solo ] button
+                let solo_lbl = if solo { "SOLO" } else { "Solo" };
+                let r_solo = draw_button(
+                    buf,
+                    cx,
+                    y,
+                    max_c,
+                    solo_lbl,
+                    theme.button(solo, false, self.is_hovered(Rect::new(cx, y, 6, 1))),
+                );
+                self.hits.push(r_solo, MixerHit::TrackSolo(i));
+                cx = r_solo.x + r_solo.width + 2;
+
+                // [-] button
+                let r_down = draw_button(
+                    buf,
+                    cx,
+                    y,
+                    max_c,
+                    "-",
+                    theme.button(false, false, self.is_hovered(Rect::new(cx, y, 3, 1))),
+                );
+                self.hits.push(r_down, MixerHit::TrackVolDown(i));
+                cx = r_down.x + r_down.width + 1;
+
+                // Interactive Volume Bar [0% .. 200%]
+                let slider_w = 24u16.min(max_c.saturating_sub(cx + 26)).max(8);
+                let slider_rect = Rect::new(cx, y, slider_w, 1);
+                let fill_ratio = (gain / 2.0).clamp(0.0, 1.0);
+                let filled = ((fill_ratio * slider_w as f32).round() as u16).min(slider_w);
+
+                let bar_str: String = (0..slider_w)
+                    .map(|k| if k < filled { '█' } else { '░' })
+                    .collect();
+                let bar_style = if muted {
+                    theme.dim()
+                } else if gain > 1.01 {
+                    theme.warning()
+                } else {
+                    theme.progress_bar()
+                };
+                buf.set_string(cx, y, bar_str, bar_style);
+                self.hits.push(slider_rect, MixerHit::TrackSlider(i, slider_rect));
+                cx += slider_w + 1;
+
+                // [+] button
+                let r_up = draw_button(
+                    buf,
+                    cx,
+                    y,
+                    max_c,
+                    "+",
+                    theme.button(false, false, self.is_hovered(Rect::new(cx, y, 3, 1))),
+                );
+                self.hits.push(r_up, MixerHit::TrackVolUp(i));
+                cx = r_up.x + r_up.width + 1;
+
+                // Percentage readout + live VU peak bar
+                let pct = (gain * 100.0).round() as u32;
+                let db_str = if gain <= 0.001 {
+                    "-inf dB".to_string()
+                } else {
+                    format!("{:+4.1}dB", 20.0 * gain.log10())
+                };
+                buf.set_string(cx, y, format!("{:>3}% {}", pct, db_str), theme.text());
+                cx += 13;
+
+                // Compact live peak meter
+                if cx + 6 < max_c {
+                    let vu_chars = ((peak.clamp(0.0, 1.0) * 8.0).round() as usize).min(8);
+                    let vu_bar = format!("{}{}", "▮".repeat(vu_chars), "·".repeat(8 - vu_chars));
+                    let vu_style = if peak > 0.9 {
+                        theme.meter_clip()
+                    } else if peak > 0.5 {
+                        theme.meter_warning()
+                    } else {
+                        theme.meter_safe()
+                    };
+                    Paragraph::new(Line::from(Span::styled(vu_bar, vu_style)))
+                        .render(Rect::new(cx, y, max_c - cx, 1), buf);
+                }
             }
         }
 
-        // Live Controls Status Bar
-        let mut controls_text = Vec::new();
-        if self.stems.iter().any(|s| s.name.contains("backing")) {
-            controls_text.push(format!("Karaoke Harmonies: {:+4.1} dB ([v] / [b])", self.backing_vocal_gain_db));
-        }
-        if self.stems.iter().any(|s| s.name == "instrumental") {
-            let dedicated_pct = ((1.0 - self.invert_blend) * 100.0).round() as u32;
-            let invert_pct = (self.invert_blend * 100.0).round() as u32;
-            controls_text.push(format!("Instrumental: {}% Ded / {}% Inv ([g] / [x])", dedicated_pct, invert_pct));
-        }
+        // 4. Bottom Action Row
+        let act = chunks[4];
+        let act_max = act.x + act.width;
+        let mut bx = act.x + 1;
 
-        let ctrl_str = if controls_text.is_empty() {
-            "Real-time DSP mix active. Adjust track gains, solo vocals or mute drums.".to_string()
-        } else {
-            controls_text.join("  |  ")
-        };
+        let r_back = draw_button(
+            buf,
+            bx,
+            act.y,
+            act_max,
+            "← Options",
+            theme.button(false, false, self.is_hovered(Rect::new(bx, act.y, 11, 1))),
+        );
+        self.hits.push(r_back, MixerHit::BackOptions);
+        bx = r_back.x + r_back.width + 2;
 
-        let ctrl_p = Paragraph::new(ctrl_str).style(theme.subheader());
-        ctrl_p.render(chunks[3], buf);
+        let save_lbl = "💾 Export Stems / Custom Mix →";
+        let r_save = draw_button(
+            buf,
+            bx,
+            act.y,
+            act_max,
+            save_lbl,
+            theme.button(false, true, self.is_hovered(Rect::new(bx, act.y, save_lbl.chars().count() as u16 + 2, 1))),
+        );
+        self.hits.push(r_save, MixerHit::GoSave);
 
-        // Footer
-        let footer_text = "[Space] Play/Pause | [Left/Right] Seek +/-5s | [Up/Down] Track | [m] Mute | [s] Solo | [+/-] Gain | [a] A/B | [r] Re-run | [Enter] SAVE";
-        let footer_p = Paragraph::new(footer_text).style(theme.dim());
-        footer_p.render(chunks[4], buf);
+        Paragraph::new(
+            " Click Mute / Solo / Sliders / Waveform  •  Scroll wheel changes volume  •  [Space] Play  •  [Enter] Export",
+        )
+        .style(theme.dim())
+        .render(chunks[5], buf);
+    }
+}
+
+fn hit_track_index(hit: &MixerHit) -> Option<usize> {
+    match hit {
+        MixerHit::TrackSelect(i)
+        | MixerHit::TrackMute(i)
+        | MixerHit::TrackSolo(i)
+        | MixerHit::TrackVolDown(i)
+        | MixerHit::TrackVolUp(i)
+        | MixerHit::TrackSlider(i, _) => Some(*i),
+        _ => None,
+    }
+}
+
+fn capitalize_stem(name: &str) -> String {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
     }
 }

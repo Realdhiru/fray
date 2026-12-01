@@ -53,18 +53,20 @@ fn test_end_to_end_separation_and_export() {
     let cancel = Arc::new(AtomicBool::new(false));
 
     let params = InferenceParams {
-        model_id: "mel_band_roformer_karaoke".to_string(),
+        model_id: "htdemucs-6s".to_string(),
         model_path: "mock_model.onnx".to_string(),
         file_hash: "synth_test_hash".to_string(),
         chunk_samples: 44100,
         sample_rate,
+        model_sample_rate: 44100,
+        num_stems: 6,
         preset: QualityPreset::Fast,
         requested_provider: ExecutionProvider::Cpu,
         is_trial_run: true,
         stft_config: None,
     };
 
-    let result = execute_pipeline("karaoke", &decoded, &engine, &registry, &params, None, &cancel)
+    let result = execute_pipeline("all_stems", &decoded, &engine, &registry, &params, None, &cancel)
         .expect("Pipeline execution failed");
 
     // Export stems to FLAC
@@ -80,7 +82,7 @@ fn test_end_to_end_separation_and_export() {
     }
 
     // Write audit sidecar JSON
-    let sample_stem = out_dir.join("track_vocals_lead.flac");
+    let sample_stem = out_dir.join("track_vocals.flac");
     let sidecar = SidecarMetadata {
         fray_version: "0.1.0".to_string(),
         timestamp_utc: "1700000000".to_string(),

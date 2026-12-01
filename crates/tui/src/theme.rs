@@ -185,4 +185,44 @@ impl Theme {
         }
         s
     }
+
+    /// Clickable button style supporting hover, active state, and primary call-to-action.
+    pub fn button(&self, active: bool, primary: bool, hovered: bool) -> Style {
+        let mut s = Style::default().add_modifier(Modifier::BOLD);
+        if hovered || active {
+            s = s.add_modifier(Modifier::REVERSED);
+            let c = if primary {
+                Color::Green
+            } else if active {
+                Color::Yellow
+            } else {
+                Color::Cyan
+            };
+            if let Some(col) = self.color(c) {
+                s = s.fg(col);
+            }
+        } else if primary {
+            s = s.add_modifier(Modifier::REVERSED);
+            if let Some(col) = self.color(Color::Cyan) {
+                s = s.fg(col);
+            }
+        } else if let Some(col) = self.color(Color::Cyan) {
+            s = s.fg(col);
+        }
+        s
+    }
+
+    /// Danger / Mute button style
+    pub fn button_danger(&self, active: bool, hovered: bool) -> Style {
+        let mut s = Style::default().add_modifier(Modifier::BOLD);
+        if active || hovered {
+            s = s.add_modifier(Modifier::REVERSED);
+            if let Some(col) = self.color(Color::Red) {
+                s = s.fg(col);
+            }
+        } else if let Some(col) = self.color(Color::Reset) {
+            s = s.fg(col);
+        }
+        s
+    }
 }

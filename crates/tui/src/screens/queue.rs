@@ -52,17 +52,17 @@ impl QueueScreen {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> QueueAction {
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => {
+            KeyCode::Up => {
                 if self.selected_idx > 0 {
                     self.selected_idx -= 1;
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down => {
                 if self.selected_idx + 1 < self.jobs.len() {
                     self.selected_idx += 1;
                 }
             }
-            KeyCode::Char('x') | KeyCode::Delete => {
+            KeyCode::Delete => {
                 if !self.jobs.is_empty() && self.selected_idx < self.jobs.len() {
                     self.jobs.remove(self.selected_idx);
                     if self.selected_idx >= self.jobs.len() && !self.jobs.is_empty() {
@@ -75,9 +75,7 @@ impl QueueScreen {
                     return QueueAction::ProcessQueue;
                 }
             }
-            KeyCode::Esc | KeyCode::Char('Q') | KeyCode::Char('q') => {
-                return QueueAction::Close;
-            }
+            KeyCode::Esc => return QueueAction::Close,
             _ => {}
         }
 
@@ -85,7 +83,6 @@ impl QueueScreen {
     }
 
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        // Responsively center and clamp width
         let content_width = if area.width > 116 {
             104
         } else if area.width > 90 {
@@ -100,18 +97,16 @@ impl QueueScreen {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3), // Header
-                Constraint::Min(10),   // Queue list
-                Constraint::Length(3), // Footer
+                Constraint::Length(3),
+                Constraint::Min(10),
+                Constraint::Length(3),
             ])
             .split(content_area);
 
-        // Header
-        let header_p = Paragraph::new("QUEUE // Batch Separation Manager")
-            .style(theme.header());
-        header_p.render(chunks[0], buf);
+        Paragraph::new("QUEUE // Batch Separation Manager")
+            .style(theme.header())
+            .render(chunks[0], buf);
 
-        // List
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -119,10 +114,10 @@ impl QueueScreen {
             .title(format!(" Queued Items ({}) ", self.jobs.len()));
 
         if self.jobs.is_empty() {
-            let empty_p = Paragraph::new("No files in the batch queue.\nAdd files to queue multiple separations in sequence.")
+            Paragraph::new("No files in the batch queue.")
                 .style(theme.dim())
-                .block(block);
-            empty_p.render(chunks[1], buf);
+                .block(block)
+                .render(chunks[1], buf);
         } else {
             let items: Vec<ListItem> = self
                 .jobs
@@ -138,26 +133,16 @@ impl QueueScreen {
                     };
 
                     let line = format!("{}  {}", status_badge, job.input_path);
-                    let style = if is_sel {
-                        theme.highlight()
-                    } else {
-                        theme.text()
-                    };
+                    let style = if is_sel { theme.highlight() } else { theme.text() };
                     ListItem::new(line).style(style)
                 })
                 .collect();
 
-            let list = List::new(items).block(block);
-            list.render(chunks[1], buf);
+            List::new(items).block(block).render(chunks[1], buf);
         }
 
-        // Footer
-        let footer_text = if self.jobs.is_empty() {
-            "[Esc/Q/q] Close Queue"
-        } else {
-            "[Up/Down] Select | [x] Remove Item | [Enter] Process Batch | [Esc/Q/q] Close"
-        };
-        let footer_p = Paragraph::new(footer_text).style(theme.dim());
-        footer_p.render(chunks[2], buf);
+        Paragraph::new("[↑/↓] Select | [Delete] Remove | [Enter] Process Queue | [Esc] Close")
+            .style(theme.dim())
+            .render(chunks[2], buf);
     }
 }

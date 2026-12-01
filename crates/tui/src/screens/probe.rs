@@ -1,6 +1,6 @@
-//! Probe screen: inspections of audio/video metadata and source characteristics.
+//! Probe screen: media inspection with clickable Continue & Back buttons.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
@@ -10,6 +10,7 @@ use ratatui::{
 use fray_core::audio::MediaProbe;
 
 use crate::theme::Theme;
+use crate::widgets::ui::{draw_button, rect_contains, HitMap};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbeAction {
@@ -18,11 +19,19 @@ pub enum ProbeAction {
     Back,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProbeHit {
+    Back,
+    Continue,
+}
+
 pub struct ProbeScreen {
     pub input_path: String,
     pub probe: Option<MediaProbe>,
     pub error: Option<String>,
     pub is_probing: bool,
+    pub hover_pos: Option<(u16, u16)>,
+    hits: HitMap<ProbeHit>,
 }
 
 impl ProbeScreen {
@@ -32,6 +41,8 @@ impl ProbeScreen {
             probe: None,
             error: None,
             is_probing: true,
+            hover_pos: None,
+            hits: HitMap::new(),
         }
     }
 
@@ -46,13 +57,36 @@ impl ProbeScreen {
     pub fn handle_key(&mut self, key: KeyEvent) -> ProbeAction {
         match key.code {
             KeyCode::Enter if self.probe.is_some() => ProbeAction::ProceedToOptions,
-            KeyCode::Esc | KeyCode::Char('b') => ProbeAction::Back,
+            KeyCode::Esc => ProbeAction::Back,
             _ => ProbeAction::None,
         }
     }
 
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> ProbeAction {
+        self.hover_pos = Some((mouse.column, mouse.row));
+        if let MouseEventKind::Down(MouseButton::Left) = mouse.kind {
+            if let Some(hit) = self.hits.hit(mouse.column, mouse.row) {
+                match hit {
+                    ProbeHit::Back => return ProbeAction::Back,
+                    ProbeHit::Continue if self.probe.is_some() => {
+                        return ProbeAction::ProceedToOptions
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ProbeAction::None
+    }
+
+    fn is_hovered(&self, rect: Rect) -> bool {
+        self.hover_pos
+            .map(|(c, r)| rect_contains(rect, c, r))
+            .unwrap_or(false)
+    }
+
     pub fn render(&self, area: Rect, buf: &mut Buffer, theme: &Theme, tick: usize) {
-        // Responsively center and clamp width
+        self.hits.clear();
+
         let content_width = if area.width > 116 {
             104
         } else if area.width > 90 {
@@ -67,22 +101,26 @@ impl ProbeScreen {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3), // Header
+                Constraint::Length(2), // Header
                 Constraint::Min(10),   // Probe details
-                Constraint::Length(3), // Footer keybinds
+                Constraint::Length(2), // Action Buttons
+                Constraint::Length(2), // Footer
             ])
             .split(content_area);
 
-        // Header
         let is_remote = self.input_path.starts_with("http://")
             || self.input_path.starts_with("https://")
-            || self.input_path.starts_with("ytsearch:");
-        let title_icon = if is_remote { "🌐 REMOTE SOURCE" } else { "📁 LOCAL FILE" };
-        let header_p = Paragraph::new(format!("PROBE // Media Inspection  [{}]", title_icon))
-            .style(theme.header());
-        header_p.render(chunks[0], buf);
+            || self.input_path.starts_with("ytsearch:")
+            || !std::path::Path::new(&self.input_path).exists();
+        let title_icon = if is_remote {
+            "🌐 REMOTE / SEARCH"
+        } else {
+            "📁 LOCAL FILE"
+        };
+        Paragraph::new(format!("PROBE // Media Inspection  [{}]", title_icon))
+            .style(theme.header())
+            .render(chunks[0], buf);
 
-        // Content
         let block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
@@ -102,26 +140,33 @@ impl ProbeScreen {
 
             let sub_msg = if is_remote {
                 format!(
-                    "\n  Fetching remote stream metadata via yt-dlp{} \n  Analyzing audio format, container stream, and sample rate.\n  (Remote audio will be cached locally for instant subsequent re-runs)",
+                    "\n  Fetching audio stream via yt-dlp{}\n  Inspecting format, channels, and sample rate.\n  (Downloaded audio is cached locally for fast re-runs)",
                     dots
                 )
             } else {
                 format!(
-                    "\n  Inspecting container headers and decoding bitstream{} \n  Verifying multichannel layout, sample rate, and integrity.",
+                    "\n  Inspecting audio container and bitstream{}\n  Verifying multichannel layout and sample rate.",
                     dots
                 )
             };
 
             let lines = vec![
-                format!("  [ {} ] Analyzing source media stream{}", spin_char, dots),
+                format!("  [ {} ] Analyzing media{}", spin_char, dots),
                 sub_msg,
             ];
-            let p = Paragraph::new(lines.join("\n")).style(theme.text()).block(block);
-            p.render(chunks[1], buf);
+            Paragraph::new(lines.join("\n"))
+                .style(theme.text())
+                .block(block)
+                .render(chunks[1], buf);
         } else if let Some(ref err) = self.error {
-            let msg = format!("  Failed to probe media:\n\n  {}\n\n  Press [Esc] or [b] to return to Home.", err);
-            let p = Paragraph::new(msg).style(theme.error()).block(block);
-            p.render(chunks[1], buf);
+            let msg = format!(
+                "  Failed to load media:\n\n  {}\n\n  Click [ ← Back ] or press [Esc] to try another song or file.",
+                err
+            );
+            Paragraph::new(msg)
+                .style(theme.error())
+                .block(block)
+                .render(chunks[1], buf);
         } else if let Some(ref probe) = self.probe {
             let duration_secs = probe.duration_seconds as u64;
             let mins = duration_secs / 60;
@@ -140,7 +185,7 @@ impl ProbeScreen {
             };
 
             let media_kind = if probe.is_video_container {
-                "Video container with audio stream (eligible for audio remux)"
+                "Video container with audio stream (eligible for video remux)"
             } else {
                 "Audio container"
             };
@@ -156,37 +201,58 @@ impl ProbeScreen {
                 format!("  Bitrate:      {}", bitrate_desc),
                 format!("  Media Type:   {}", media_kind),
                 "".to_string(),
-                "  Diagnostic Observations:".to_string(),
+                "  Ready to separate into individual instrument tracks.".to_string(),
             ];
 
-            if probe.channels == 1 {
-                lines.push("    * Note: Mono source detected. Panning separation cues unavailable.".to_string());
-            }
-            if let Some(b) = probe.bitrate_kbps {
-                if b < 128 {
-                    lines.push(format!("    * Warning: Low source bitrate ({} kbps). High-frequency stem artifacts may occur.", b));
-                }
-            }
-            if probe.duration_seconds > 600.0 {
-                lines.push("    * Note: Extended track duration (> 10 min). Chunk streaming active to conserve RAM.".to_string());
-            }
-            if probe.is_video_container {
-                lines.push("    * Remux: Target output can replace audio directly inside original video.".to_string());
+            if probe.sample_rate != 44100 {
+                lines.push(format!(
+                    "    * Note: {} Hz will be high-precision sinc resampled for 44.1 kHz neural inference.",
+                    probe.sample_rate
+                ));
             }
 
-            let p = Paragraph::new(lines.join("\n"))
+            Paragraph::new(lines.join("\n"))
                 .style(theme.text())
-                .block(block);
-            p.render(chunks[1], buf);
+                .block(block)
+                .render(chunks[1], buf);
         }
 
-        // Footer
+        // Action Buttons Row
+        let act = chunks[2];
+        let max_r = act.x + act.width;
+        let mut bx = act.x + 1;
+
+        let back_est = Rect::new(bx, act.y, 10, 1);
+        let r_back = draw_button(
+            buf,
+            bx,
+            act.y,
+            max_r,
+            "← Back",
+            theme.button(false, false, self.is_hovered(back_est)),
+        );
+        self.hits.push(r_back, ProbeHit::Back);
+        bx = r_back.x + r_back.width + 2;
+
+        if self.probe.is_some() {
+            let label = "▶ Configure & Separate →";
+            let cont_est = Rect::new(bx, act.y, label.chars().count() as u16 + 2, 1);
+            let r_cont = draw_button(
+                buf,
+                bx,
+                act.y,
+                max_r,
+                label,
+                theme.button(false, true, self.is_hovered(cont_est)),
+            );
+            self.hits.push(r_cont, ProbeHit::Continue);
+        }
+
         let footer_text = if self.probe.is_some() {
-            "  [Enter] Configure Pipeline & Options  •  [Esc / b] Back to Home"
+            " Click [▶ Configure & Separate →] or press [Enter]  │  [Esc] Back"
         } else {
-            "  [Esc / b] Back to Home"
+            " Click [← Back] or press [Esc] to return Home"
         };
-        let footer_p = Paragraph::new(footer_text).style(theme.dim());
-        footer_p.render(chunks[2], buf);
+        Paragraph::new(footer_text).style(theme.dim()).render(chunks[3], buf);
     }
 }

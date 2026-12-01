@@ -1,5 +1,5 @@
 //! Terminal lifecycle management, raw mode, alternate screen buffer,
-//! panic hooks, and terminal geometry verification.
+//! mouse capture, panic hooks, and terminal geometry verification.
 
 use std::io::{self, stdout, Stdout};
 use std::panic;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crossterm::{
     cursor,
-    event::{DisableBracketedPaste, EnableBracketedPaste},
+    event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
     execute,
     terminal::{
         disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
@@ -29,7 +29,7 @@ pub struct TerminalGuard {
 }
 
 impl TerminalGuard {
-    /// Initialize raw mode, alternate screen buffer, bracketed paste, and panic hook
+    /// Initialize raw mode, alternate screen buffer, mouse capture, bracketed paste, and panic hook
     pub fn init() -> io::Result<Self> {
         enable_raw_mode()?;
         let mut stdout = stdout();
@@ -37,6 +37,7 @@ impl TerminalGuard {
             stdout,
             EnterAlternateScreen,
             EnableBracketedPaste,
+            EnableMouseCapture,
             cursor::Hide
         )?;
 
@@ -79,11 +80,12 @@ impl TerminalGuard {
         self.interrupted.load(Ordering::SeqCst)
     }
 
-    /// Restores terminal from raw mode and alternate screen without needing self
+    /// Restores terminal from raw mode, mouse capture, and alternate screen without needing self
     pub fn restore_raw() -> io::Result<()> {
         let mut stdout = stdout();
         let _ = execute!(
             stdout,
+            DisableMouseCapture,
             DisableBracketedPaste,
             LeaveAlternateScreen,
             cursor::Show

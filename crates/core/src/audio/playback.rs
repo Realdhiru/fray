@@ -187,6 +187,55 @@ impl AudioPlayer {
             st.tracks[stem_idx].solo = !st.tracks[stem_idx].solo;
         }
     }
+
+    pub fn reset_all_tracks(&self) {
+        let mut st = self.state.write();
+        for track in &mut st.tracks {
+            track.gain = 1.0;
+            track.muted = false;
+            track.solo = false;
+        }
+        st.a_b_listen_original = false;
+    }
+}
+
+/// Render current live mixer state (gains, mutes, solos) into stereo planar samples `[2][total_frames]`.
+pub fn render_custom_mix(tracks: &[MixerTrack]) -> Vec<Vec<f32>> {
+    let total_frames = tracks
+        .iter()
+        .map(|t| t.samples.first().map(|c| c.len()).unwrap_or(0))
+        .max()
+        .unwrap_or(0);
+
+    let mut out_l = vec![0.0f32; total_frames];
+    let mut out_r = vec![0.0f32; total_frames];
+    let any_solo = tracks.iter().any(|t| t.solo);
+
+    for track in tracks {
+        if track.muted || (any_solo && !track.solo) {
+            continue;
+        }
+        let ch0 = match track.samples.first() {
+            Some(c) => c,
+            None => continue,
+        };
+        let ch1 = track.samples.get(1).unwrap_or(ch0);
+        let gain = track.gain;
+
+        for i in 0..total_frames {
+            let l = ch0.get(i).copied().unwrap_or(0.0) * gain;
+            let r = ch1.get(i).copied().unwrap_or(0.0) * gain;
+            out_l[i] += l;
+            out_r[i] += r;
+        }
+    }
+
+    for i in 0..total_frames {
+        out_l[i] = out_l[i].clamp(-1.0, 1.0);
+        out_r[i] = out_r[i].clamp(-1.0, 1.0);
+    }
+
+    vec![out_l, out_r]
 }
 
 fn write_audio_data(data: &mut [f32], state_lock: &Arc<RwLock<MixerState>>) {

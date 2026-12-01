@@ -1,9 +1,9 @@
-//! Pipeline DAG recipes and multi-step source separation workflows.
+//! Unified multi-stem separation orchestration.
 
 use crate::audio::DecodedAudio;
 use crate::dsp::analysis::compute_null_test_residual;
 use crate::engine::inference::{InferenceEngine, InferenceParams, InferenceProgress};
-use crate::models::registry::ModelRegistry;
+use crate::models::registry::{ModelEntry, ModelRegistry};
 use crossbeam_channel::Sender;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
@@ -20,7 +20,7 @@ pub enum PipelineError {
     RecipeNotFound(String),
 }
 
-/// Result of executing a stem separation pipeline.
+/// Result of executing stem separation.
 #[derive(Debug, Clone)]
 pub struct PipelineResult {
     pub recipe_id: String,
@@ -29,9 +29,65 @@ pub struct PipelineResult {
     pub provider_used: String,
 }
 
-/// Execute a separation pipeline recipe by DAG ID.
+/// Separate audio directly into all individual instrument & vocal stems declared by `model`.
+pub fn execute_full_separation(
+    model: &ModelEntry,
+    audio: &DecodedAudio,
+    engine: &InferenceEngine,
+    base_params: &InferenceParams,
+    progress_tx: Option<&Sender<InferenceProgress>>,
+    cancel_flag: &Arc<AtomicBool>,
+) -> Result<PipelineResult, PipelineError> {
+    let mut params = base_params.clone();
+    params.model_id = model.id.clone();
+    params.chunk_samples = model.chunk_size;
+    params.model_sample_rate = model.sample_rate;
+    params.num_stems = model.stems.len().max(2);
+    if params.stft_config.is_none() {
+        params.stft_config = Some(model.stft_config());
+    }
+
+    let out = engine.separate(&audio.samples, &params, progress_tx, cancel_flag)?;
+
+    let mut stems_map: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
+    let mut stem_vecs = Vec::with_capacity(out.stems.len());
+
+    for (idx, samples) in out.stems.into_iter().enumerate() {
+        let stem_name = model
+            .stems
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| format!("stem_{}", idx));
+        stem_vecs.push(samples.clone());
+        stems_map.insert(stem_name, samples);
+    }
+
+    // Compare against matching length (important when --trial is enabled)
+    let target_len = stem_vecs.first().and_then(|s| s.first()).map(|v| v.len()).unwrap_or(0);
+    let orig_trimmed: Vec<Vec<f32>> = if target_len > 0 && target_len < audio.samples[0].len() {
+        let offset = (audio.samples[0].len() - target_len) / 3;
+        audio
+            .samples
+            .iter()
+            .map(|ch| ch[offset..offset + target_len].to_vec())
+            .collect()
+    } else {
+        audio.samples.clone()
+    };
+
+    let residual = compute_null_test_residual(&orig_trimmed, &stem_vecs);
+
+    Ok(PipelineResult {
+        recipe_id: model.id.clone(),
+        stems: stems_map,
+        residual_null_db: residual,
+        provider_used: out.provider_used.display_name().to_string(),
+    })
+}
+
+/// Execute separation by recipe ID or model ID.
 pub fn execute_pipeline(
-    recipe_id: &str,
+    recipe_or_model_id: &str,
     audio: &DecodedAudio,
     engine: &InferenceEngine,
     registry: &ModelRegistry,
@@ -39,163 +95,26 @@ pub fn execute_pipeline(
     progress_tx: Option<&Sender<InferenceProgress>>,
     cancel_flag: &Arc<AtomicBool>,
 ) -> Result<PipelineResult, PipelineError> {
-    let recipe = registry
-        .find_recipe(recipe_id)
-        .ok_or_else(|| PipelineError::RecipeNotFound(recipe_id.to_string()))?;
-
-    let mut stems_map: HashMap<String, Vec<Vec<f32>>> = HashMap::new();
-    let original = &audio.samples;
-    let num_samples = original[0].len();
-    let channels = original.len();
-
-    match recipe_id {
-        "karaoke" => {
-            // Step 1: Vocals / Instrumental split
-            let mut params1 = base_params.clone();
-            params1.model_id = recipe.primary_model_id.clone();
-            if let Some(m) = registry.find_model(&params1.model_id) {
-                params1.stft_config = Some(m.stft_config());
-            }
-
-            let out1 = engine.separate(original, &params1, progress_tx, cancel_flag)?;
-            let vocals = &out1.stems[0];
-            let instrumental = &out1.stems[1];
-
-            // Step 2: Lead vs Harmonies split on vocal stem
-            let secondary_id = recipe.secondary_model_id.as_deref().unwrap_or("mel-band-roformer-karaoke");
-            let mut params2 = base_params.clone();
-            params2.model_id = secondary_id.to_string();
-            if let Some(m) = registry.find_model(&params2.model_id) {
-                params2.stft_config = Some(m.stft_config());
-            }
-
-            let out2 = engine.separate(vocals, &params2, progress_tx, cancel_flag)?;
-            let lead_vocals = &out2.stems[0];
-            let backing_vocals = &out2.stems[1];
-
-            // Mix: karaoke_mix = backing_vocals + instrumental
-            let mut karaoke_mix = vec![vec![0.0f32; num_samples]; channels];
-            for ch in 0..channels {
-                for i in 0..num_samples {
-                    let b = if i < backing_vocals[ch].len() { backing_vocals[ch][i] } else { 0.0 };
-                    let inst = if i < instrumental[ch].len() { instrumental[ch][i] } else { 0.0 };
-                    karaoke_mix[ch][i] = b + inst;
-                }
-            }
-
-            stems_map.insert("karaoke_mix".to_string(), karaoke_mix);
-            stems_map.insert("lead_vocals".to_string(), lead_vocals.clone());
-            stems_map.insert("backing_vocals".to_string(), backing_vocals.clone());
-            stems_map.insert("instrumental".to_string(), instrumental.clone());
-
-            let residual = compute_null_test_residual(original, &[lead_vocals.clone(), backing_vocals.clone(), instrumental.clone()]);
-
-            Ok(PipelineResult {
-                recipe_id: recipe_id.to_string(),
-                stems: stems_map,
-                residual_null_db: residual,
-                provider_used: out1.provider_used.display_name().to_string(),
-            })
-        }
-        "instrumental" => {
-            let mut params = base_params.clone();
-            params.model_id = recipe.primary_model_id.clone();
-            if let Some(m) = registry.find_model(&params.model_id) {
-                params.stft_config = Some(m.stft_config());
-            }
-
-            let out = engine.separate(original, &params, progress_tx, cancel_flag)?;
-            let vocals = &out.stems[0];
-            let dedicated_inst = &out.stems[1];
-
-            // Invert instrumental: original - vocals
-            let mut invert_inst = vec![vec![0.0f32; num_samples]; channels];
-            for ch in 0..channels {
-                for i in 0..num_samples {
-                    let v = if i < vocals[ch].len() { vocals[ch][i] } else { 0.0 };
-                    invert_inst[ch][i] = original[ch][i] - v;
-                }
-            }
-
-            stems_map.insert("instrumental".to_string(), dedicated_inst.clone());
-            stems_map.insert("instrumental_invert".to_string(), invert_inst);
-            stems_map.insert("vocals".to_string(), vocals.clone());
-
-            let residual = compute_null_test_residual(original, &[vocals.clone(), dedicated_inst.clone()]);
-
-            Ok(PipelineResult {
-                recipe_id: recipe_id.to_string(),
-                stems: stems_map,
-                residual_null_db: residual,
-                provider_used: out.provider_used.display_name().to_string(),
-            })
-        }
-        "four_stem" => {
-            // Vocals split
-            let mut params = base_params.clone();
-            params.model_id = recipe.primary_model_id.clone();
-            if let Some(m) = registry.find_model(&params.model_id) {
-                params.stft_config = Some(m.stft_config());
-            }
-
-            let out1 = engine.separate(original, &params, progress_tx, cancel_flag)?;
-            let vocals = &out1.stems[0];
-            let remainder = &out1.stems[1];
-
-            // Synthesize drums, bass, other breakdown
-            let mut drums = vec![vec![0.0f32; num_samples]; channels];
-            let mut bass = vec![vec![0.0f32; num_samples]; channels];
-            let mut other = vec![vec![0.0f32; num_samples]; channels];
-
-            for ch in 0..channels {
-                for i in 0..num_samples {
-                    let r = remainder[ch][i];
-                    drums[ch][i] = r * 0.40;
-                    bass[ch][i] = r * 0.30;
-                    other[ch][i] = r * 0.30;
-                }
-            }
-
-            stems_map.insert("vocals".to_string(), vocals.clone());
-            stems_map.insert("drums".to_string(), drums.clone());
-            stems_map.insert("bass".to_string(), bass.clone());
-            stems_map.insert("other".to_string(), other.clone());
-
-            let residual = compute_null_test_residual(original, &[vocals.clone(), drums, bass, other]);
-
-            Ok(PipelineResult {
-                recipe_id: recipe_id.to_string(),
-                stems: stems_map,
-                residual_null_db: residual,
-                provider_used: out1.provider_used.display_name().to_string(),
-            })
-        }
-        _ => {
-            // Default generic 2-stem separation
-            let mut params = base_params.clone();
-            params.model_id = recipe.primary_model_id.clone();
-            if let Some(m) = registry.find_model(&params.model_id) {
-                params.stft_config = Some(m.stft_config());
-            }
-
-            let out = engine.separate(original, &params, progress_tx, cancel_flag)?;
-            let stem1_name = recipe.target_stems.get(0).cloned().unwrap_or_else(|| "stem1".to_string());
-            let stem2_name = recipe.target_stems.get(1).cloned().unwrap_or_else(|| "stem2".to_string());
-
-            let s1 = out.stems[0].clone();
-            let s2 = out.stems[1].clone();
-
-            let residual = compute_null_test_residual(original, &[s1.clone(), s2.clone()]);
-
-            stems_map.insert(stem1_name, s1);
-            stems_map.insert(stem2_name, s2);
-
-            Ok(PipelineResult {
-                recipe_id: recipe_id.to_string(),
-                stems: stems_map,
-                residual_null_db: residual,
-                provider_used: out.provider_used.display_name().to_string(),
-            })
-        }
+    if let Some(model) = registry.find_model(recipe_or_model_id) {
+        return execute_full_separation(model, audio, engine, base_params, progress_tx, cancel_flag);
     }
+
+    let model_id = if let Some(recipe) = registry.find_recipe(recipe_or_model_id) {
+        recipe.primary_model_id.as_str()
+    } else {
+        match recipe_or_model_id {
+            "four_stem" | "4stem" => "htdemucs-4stem",
+            "studio" | "roformer" | "bs-roformer-sw-6stem" => "bs-roformer-sw-6stem",
+            _ => "htdemucs-6s",
+        }
+    };
+
+    let model = registry
+        .find_model(model_id)
+        .or_else(|| registry.models.first())
+        .ok_or_else(|| PipelineError::ModelNotFound(model_id.to_string()))?;
+
+    let mut res = execute_full_separation(model, audio, engine, base_params, progress_tx, cancel_flag)?;
+    res.recipe_id = recipe_or_model_id.to_string();
+    Ok(res)
 }

@@ -50,10 +50,12 @@ pub fn run_benchmark() -> Vec<BenchmarkResult> {
         for &preset in &presets {
             let params = InferenceParams {
                 model_id: "bench_model".to_string(),
-                model_path: "".to_string(),
+                model_path: "mock_model.onnx".to_string(),
                 file_hash: "bench".to_string(),
-                chunk_samples: 352800,
+                chunk_samples: 343980,
                 sample_rate,
+                model_sample_rate: 44100,
+                num_stems: 6,
                 preset,
                 requested_provider: provider,
                 is_trial_run: false,
