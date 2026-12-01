@@ -1,78 +1,68 @@
 # Adding New Models to Fray
 
-This document is for maintainers wishing to convert, optimize, and register new neural audio separation models into the fray registry.
+This document explains how to convert, verify, and register new neural audio stem separation models in `registry/registry.json`.
 
 ---
 
-## 1. Core Principle: STFT Excluded from the Graph
+## 1. Supported ONNX Model Contracts
 
-Standard PyTorch models (such as Mel-Band Roformer, BS-Roformer, and MDX23C) embed PyTorch's `torch.stft` and `torch.istft` inside their PyTorch module. Exporting PyTorch's STFT to ONNX generates messy, fragile operators that often crash non-CUDA execution providers or introduce numerical drift.
+Fray dynamically inspects each ONNX session's input/output outlets at runtime:
 
-**In fray, STFT and iSTFT are executed in pure Rust outside the ONNX graph:**
-- Forward pass: Rust computes exact Hann-windowed STFT using `rustfft`.
-- ONNX Neural Core: Accepts `[batch, channels, freq_bins, time_frames, 2]` complex spectrogram tensors.
-- Backward pass: Rust computes synthesis window energy normalization overlap-add iSTFT.
+1. **Waveform Multi-Stem (`HTDemucs`)**:
+   - Input: `mix` with shape `[1, 2, chunk_samples]` (`f32` @ 44.1 kHz)
+   - Output: `stems` with shape `[1, num_stems, 2, chunk_samples]` (`f32`)
+2. **Dual-STFT Spectral Multi-Stem Outside ONNX (`BS-Roformer`)**:
+   - Rust computes periodic Hann STFT via `rustfft` outside the ONNX graph.
+   - Inputs: `spec_real`, `spec_imag` (`[1, 2, freq_bins, frames]`, `f32`)
+   - Outputs: `out_spec_real`, `out_spec_imag` (`[1, num_stems, 2, freq_bins, frames]`, `f32`)
+   - Rust reconstructs each stem waveform via energy-normalized overlap-add iSTFT.
 
 ---
 
-## 2. Export Workflow
+## 2. Export & Parity Workflow (Maintainers Only)
 
-### Step 1: Install Python dependencies
 ```bash
 cd tools/export
 pip install -r requirements.txt
-```
 
-### Step 2: Export Model Weights
-```bash
 python export_roformer.py \
   --checkpoint path/to/model.pt \
-  --model-id mel_band_roformer_karaoke \
-  --stems 2 \
+  --model-id custom-6stem \
+  --stems 6 \
   --output-dir ../../onnx_models
-```
 
-This generates:
-- `mel_band_roformer_karaoke.onnx` (FP32 baseline)
-- `mel_band_roformer_karaoke_fp16.onnx` (FP16 half-precision)
-- SHA-256 checksums
-
-### Step 3: Numerical Parity Verification
-Run the parity check script against reference test audio:
-```bash
 python parity_check.py \
   --reference fixtures/ref_vocals.wav \
   --rust-output /tmp/fray_vocals.wav \
   --threshold-db 60.0
 ```
-Parity must exceed **60 dB SNR** before publishing.
 
-### Step 4: Add Entry to `registry/registry.json`
-Add the model definition and DAG recipe to `registry/registry.json`:
+---
+
+## 3. Register in `registry/registry.json`
+
 ```json
 {
-  "id": "mel_band_roformer_karaoke",
-  "name": "Mel-Band Roformer Karaoke",
-  "architecture": "mel_band_roformer",
-  "version": "1.0.0",
-  "stems": ["vocals_lead", "backing_harmonies"],
-  "quality_tier": "studio",
-  "speed_tier": "balanced",
+  "id": "htdemucs-6s",
+  "name": "HTDemucs 6-Stem (Vocals, Drums, Bass, Guitar, Piano, Other)",
+  "architecture": "HTDemucs-6s",
+  "version": "4.0",
+  "stems": ["drums", "bass", "other", "vocals", "guitar", "piano"],
+  "quality_tier": "stable",
+  "speed_tier": "fast",
   "quantization": "fp16",
   "sample_rate": 44100,
-  "chunk_size": 352800,
+  "chunk_size": 343980,
   "stft_n_fft": 4096,
   "stft_hop_length": 1024,
   "stft_win_length": 4096,
-  "peak_ram_mb": 1800,
-  "size_bytes": 167772160,
-  "sha256": "4b971a81...",
-  "url": "https://github.com/Realdhiru/fray/releases/download/v0.1.0-models/mel_band_roformer_karaoke.onnx",
+  "peak_ram_mb": 1400,
+  "size_bytes": 136428532,
+  "sha256": "7ce55792e2231c93fbf92de95f5fd5b3a5e6c89f7db690dfd693e8f1dce56869",
+  "url": "https://huggingface.co/adowu/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx",
   "license": "MIT",
-  "author": "ZFTurbo / Kimber-Lee",
-  "attribution": "Trained on MUSDB18-HQ and custom vocal datasets",
-  "supported_providers": ["cpu", "cuda", "openvino", "coreml", "directml"]
+  "author": "Alexandre Defossez / Meta FAIR (ONNX by adowu)",
+  "attribution": "Hybrid Transformer Demucs 6-stem isolating vocals, drums, bass, guitar, piano, and other",
+  "supported_providers": ["cpu", "openvino", "cuda", "coreml", "directml", "migraphx"]
 }
 ```
-
-Deploying this updated JSON to the remote registry allows all fray clients worldwide to immediately access the new model without needing a client binary update.

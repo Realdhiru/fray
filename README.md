@@ -9,105 +9,140 @@ iwr -useb https://raw.githubusercontent.com/Realdhiru/fray/main/install.ps1 | ie
 
 ---
 
-# Fray
+<div align="center">
 
-> **AI music stem separation in pure terminal aesthetics. Zero cloud, 100% local.**
+<img src="assets/logo.svg" alt="fray logo" width="680" />
 
-`fray` is a production-grade, single-binary terminal application and CLI for state-of-the-art neural music stem separation. Built entirely in Rust, it delivers studio-quality vocal isolation, karaoke harmony extraction, drum/bass/instrument stems, and de-reverberation directly on your machine.
+<br/><br/>
 
-No cloud. No subscriptions. No telemetry. No Python at runtime.
+[![CI](https://img.shields.io/github/actions/workflow/status/Realdhiru/fray/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=CI)](https://github.com/Realdhiru/fray/actions/workflows/ci.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-39D3ED?style=for-the-badge)](LICENSE)
+[![Built with Rust](https://img.shields.io/badge/Rust-Pure%20Engine-40E08F?style=for-the-badge&logo=rust&logoColor=white)](Cargo.toml)
+[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-AD80FC?style=for-the-badge)](#installation--packaging)
+[![Zero Cloud](https://img.shields.io/badge/Privacy-100%25%20Local%20%E2%80%A2%20Zero%20Cloud-FABE41?style=for-the-badge)](#architecture)
+
+<br/>
+
+**Separate every instrument individually. Mix in real time with your mouse. 100% local in pure Rust.**
+
+<br/>
+
+<img src="assets/fray-demo.gif" alt="fray showcase motion demo" width="850" />
+
+**[Watch Full 1080p 60fps Showcase Video (with synchronized multi-stem audio)](assets/fray-showcase.mp4)**
+
+</div>
 
 ---
 
-## TUI Pipeline Flow
+## Why `fray`?
+
+Most audio splitters lock you into confusing presets (*"Karaoke mode"*, *"Instrumental mode"*, *"Cleanup mode"*) or ship gigabytes of Python dependencies.
+
+`fray` takes a cleaner approach:
+1. **Drop in any song** — paste a YouTube/SoundCloud URL (`Ctrl+V`), type a song title to search (`no. no. no. NAOKO GUSHIMA`), or pick a local file (`FLAC`, `WAV`, `MP3`, `M4A`, `OGG`, `MP4`, `MKV`).
+2. **Extract every instrument simultaneously** into **6 individual stems**:
+   - **Vocals** • **Drums** • **Bass** • **Guitar** • **Piano** • **Other**
+3. **Mix interactively in the Studio Mixer** — click **Mute**, **Solo**, drag **0%–200%** volume faders, scroll with your mouse wheel, click the waveform to seek, and toggle **A/B** against the original track.
+4. **Save whatever you want** — export isolated individual stems **and/or your exact live `custom_mix`** straight to `~/Downloads/fray/`.
+
+No cloud. No accounts. No telemetry. No Python runtime.
+
+---
+
+## Studio Mixer Preview
+
+<div align="center">
+  <img src="assets/fray-mixer-still.png" alt="fray Mouse-First Multi-Instrument Studio Mixer" width="850" />
+</div>
+
+- **Mouse-First Controls**: Click any top nav tab, button, engine selector, checkbox, Mute/Solo toggle, volume slider, or waveform timestamp.
+- **Standard Keyboard Ready**: Also responds cleanly to `Arrow` keys, `Tab`, `Space`, `Enter`, `Esc`, and `Ctrl+V` — no Vim keybindings required.
+- **High-Contrast Transparent Theme**: Strictly uses standard ANSI colors (`Color::Reset` + `Modifier::DIM`, rounded borders) so text stays crisp over transparent terminals and Wallust themes.
+
+---
+
+## Flow
 
 ```text
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ FRAY TUI ARCHITECTURE                                                       │
-│                                                                             │
-│  [ Home ] ───► [ Probe ] ───► [ Options ] ───► [ Run ] ───► [ Preview ] ──► │
-│  Paste URL     Inspect Codec   Select DAG       Live Chunk    Real-time      │
-│  File Browser  Bitrate & Dur   Pick Hardware    Inference     Mixer & A/B    │
-│  Recents       Channels & V/A  Set Preset & ETA Chunks Cached Seek & Gain    │
-│                                                                 │           │
-│                                                                 ▼           │
-│                                                            [ Save ]         │
-│                                                            Lossless FLAC    │
-│                                                            24-bit/32f WAV   │
-│                                                            320k CBR MP3     │
-│                                                            Video Remux      │
-└─────────────────────────────────────────────────────────────────────────────┘
+  [ Home ] ──► [ Probe ] ──► [ Options ] ──► [ Run ] ──► [ Studio Mixer ] ──► [ Save ]
+  Song Title    Metadata      Choose Model   Live Chunk   Mute / Solo / 0–200%  Isolated Stems
+  URL (Ctrl+V)  yt-dlp Fetch  & Hardware     Inference    Clickable Seekbar     + custom_mix
+  File Browser  44.1k Resamp  OpenVINO/CUDA  Resumable    A/B vs Original       FLAC/WAV/MP3
 ```
 
-The user simply types `fray` and a full-screen TUI launches in the alternate screen buffer (like opencode), restoring the terminal cleanly on exit or crash. Passing an argument (`fray <url-or-path>`) jumps straight into the Probe & Options flow.
+Launch interactively with `fray`, or skip Home with `fray "<url, song title, or file path>"`.
 
 ---
 
-## Key Capabilities
+## Verified Neural Models (`registry/registry.json`)
 
-- **Zero Cloud Invariant:** Everything runs locally on your machine. No accounts, no data leaves your device.
-- **Pure Rust DSP Outside ONNX:** Short-Time Fourier Transforms (STFT) and Inverse STFT (iSTFT) are executed in pure Rust with `rustfft` and Hann-windowed energy synthesis normalization. The neural core alone is exported to ONNX, guaranteeing exact mathematical parity (> 80 dB SNR) and preventing cross-platform ONNX STFT crashes.
-- **Universal Hardware Acceleration:** Auto-detects host compute hardware:
-  - **Intel CPU / iGPU / NPU:** Intel OpenVINO Execution Provider.
-  - **NVIDIA GPU:** CUDA Execution Provider.
-  - **Apple Silicon:** CoreML Neural Engine (ANE) Execution Provider.
-  - **AMD GPU:** MIGraphX Execution Provider.
-  - **Windows:** DirectML Execution Provider.
-  - **Fallback:** Pure CPU inference always available.
-- **Dynamic Provider Loading:** Base binary is lightweight (~25 MB). Hardware-specific libraries and model weights are downloaded on demand with cryptographic SHA-256 validation.
-- **Pure Rust Audio Stack:**
-  - Decode: `symphonia` (pure Rust FLAC, WAV, MP3, AAC, ALAC, OGG).
-  - Encode: `flacenc` (bit-perfect FLAC), `hound` (24-bit PCM & 32-bit Float WAV), `mp3lame-encoder` (320 kbps CBR MP3).
-  - Playback: `cpal` real-time multitrack mixer with per-stem mute, solo, gain, and instant A/B reference toggling.
-- **Smart Remote Downloads:** External standalone `yt-dlp` runs in fray's data dir, preferring m4a/aac streams so symphonia can decode directly without external ffmpeg.
-- **Potato Mode:** Auto-tunes batch sizes and overlap for older hardware. Runs comfortably on dual-core CPUs with 4 GB RAM.
+Models download on demand with resumable HTTP Range transfers and SHA-256 verification.
+
+| Engine ID | Stems Produced | Architecture | Size | License |
+| :--- | :--- | :--- | :---: | :---: |
+| **`htdemucs-6s`** *(Default)* | `vocals`, `drums`, `bass`, `guitar`, `piano`, `other` | HTDemucs 6-Stem (`mix -> stems`) | 130 MB | MIT |
+| **`bs-roformer-sw-6stem`** *(Studio)* | `vocals`, `drums`, `bass`, `guitar`, `piano`, `other` | BS-Roformer 6-Stem (Rust STFT/iSTFT outside ONNX) | 336 MB | MIT |
+| **`htdemucs-4stem`** *(Compact)* | `vocals`, `drums`, `bass`, `other` | HTDemucs 4-Stem (`mix -> stems`) | 157 MB | MIT |
 
 ---
 
-## Realistic Separation Models & DAG Recipes
+## Architecture
 
-Fray is registry-driven via a cacheable `registry.json` separate from app releases. Impossible stems are never faked.
+- **Pure-Rust DSP & Audio Stack**:
+  - **STFT / iSTFT**: `rustfft` outside the ONNX graph with periodic Hann windows and reflection padding matching PyTorch bit-for-bit.
+  - **Resampling**: `rubato` high-precision sinc resampling (`44.1 kHz` neural inference alignment).
+  - **Decode**: `symphonia` (pure Rust FLAC, WAV, MP3, AAC/M4A, ALAC, OGG) with optional `ffmpeg` fallback for WebM Opus & video remux.
+  - **Playback**: `cpal` lock-free stereo multitrack mixer with real-time per-stem gain, mute, solo, and A/B switching.
+  - **Encode**: `flacenc` (lossless FLAC), `hound` (24-bit & 32-bit float WAV), `mp3lame-encoder` (320 kbps CBR MP3), plus `_fray_audit.json` forensic sidecar.
+- **Hardware Acceleration (`ort`)**: Auto-detects **Intel OpenVINO**, **NVIDIA CUDA**, **AMD MIGraphX**, **Apple CoreML**, or **Windows DirectML**, always falling back cleanly to multi-threaded CPU (`with_memory_pattern(false)` for low laptop RAM usage).
+- **Standalone `yt-dlp`**: Fetched and self-updated independently inside `~/.local/share/fray/bin/`, enabling instant URL downloads and song-title searches (`ytsearch1:`) without requiring system-wide Python or polluting system packages.
 
-| Pipeline Recipe | Stems Produced | Primary Architecture | Description |
-| :--- | :--- | :--- | :--- |
-| **Karaoke** | Lead Vocals, Backing Harmonies, Instrumental | Mel-Band Roformer | Cascade: splits vocals, isolates lead vs backing harmonies, recombines harmonies with instrumental |
-| **Instrumental** | Instrumental, Vocals | BS-Roformer / Mel-Band | A/B blend slider between dedicated model and spectral cancellation |
-| **4-Stem** | Vocals, Drums, Bass, Other | HTDemucs v4 | Industry standard 4-track isolation |
-| **Acapella** | Dry Vocals, Ambient Reverb | Mel-Band Roformer | Lead vocal isolation with optional de-reverb stage |
-| **Solo / Mute** | Solo Stem (Guitar / Piano), Remainder | MDX23C / Roformer | Solo an instrument or mute it out of the mix |
-| **Cleanup** | Clean Audio, Noise Bleed | Mel-Band Roformer | Denoise, de-reverb, and speech clarity enhancement |
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/KEYS.md`](docs/KEYS.md), and [`docs/TUI_AND_STYLING.md`](docs/TUI_AND_STYLING.md).
 
 ---
 
 ## Headless CLI Usage
 
-Fray provides a full non-interactive CLI for batch automation and scripting:
-
 ```bash
-# Separate YouTube track into karaoke stems with Fast preset
-fray run "https://youtu.be/..." --mode karaoke --preset fast --format flac --out ./output
+# Separate any song title or URL into 6 individual stems in ~/Downloads/fray/
+fray run "no. no. no. NAOKO GUSHIMA"
 
-# Batch process local audio emitting JSON lines progress for piping
-fray run song.wav --mode four_stem --preset studio --format wav24 --json
+# Use the Studio BS-Roformer 6-stem engine with 24-bit WAV output
+fray run "https://youtu.be/..." --engine bs-roformer-6s --preset studio --format wav24
 
-# Run system diagnostic inspection
+# Fast 30-second trial preview emitting JSON progress lines
+fray run song.flac --trial --json
+
+# System diagnostics & hardware benchmark
 fray doctor
-
-# Benchmark local hardware throughput across providers
 fray bench
 
-# Manage offline model weights
+# Offline model management
 fray models list
-fray models download mel_band_roformer_karaoke
-fray models verify mel_band_roformer_karaoke
+fray models download htdemucs-6s
+fray models verify htdemucs-6s
 
-# Self update
+# Self-update & clean uninstall
 fray update
+fray uninstall --keep-models
 ```
 
 ---
 
 ## Installation & Packaging
+
+### One-Liner (Linux & macOS)
+```sh
+curl -fsSL https://raw.githubusercontent.com/Realdhiru/fray/main/install.sh | sh
+```
+
+### Nix Flake
+```bash
+nix profile install github:Realdhiru/fray
+# Or run ephemerally:
+nix run github:Realdhiru/fray
+```
 
 ### Homebrew (macOS & Linux)
 ```bash
@@ -117,11 +152,6 @@ brew install Realdhiru/fray/fray
 ### Arch Linux (AUR)
 ```bash
 paru -S fray-bin
-```
-
-### Nix Flake
-```bash
-nix run github:Realdhiru/fray -- <input>
 ```
 
 ### Build from Source
@@ -134,14 +164,13 @@ sudo make install
 
 ---
 
-## Keyboard Shortcuts
+## Contributing & Security
 
-Press `?` anywhere inside fray for the interactive keybinding modal. See [`docs/KEYS.md`](docs/KEYS.md) for the exhaustive cheatsheet.
-
----
+- Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- Vulnerability disclosures & verification guarantees — see [`SECURITY.md`](SECURITY.md).
+- Release notes — see [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0 or later** ([`LICENSE`](LICENSE)).
-
-Third-party crate licenses, model weights attributions, and compatibility audits are detailed in [`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES).
+Licensed under the **GNU General Public License v3.0 or later** ([`LICENSE`](LICENSE)).  
+Third-party crate and upstream ONNX model attributions are audited in [`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES).

@@ -1,128 +1,62 @@
-# Fray Keyboard Shortcuts Reference
+# Fray Mouse & Keyboard Controls
 
-Fray is designed for 100% keyboard-driven operation. No mouse interaction is ever required.
-
----
-
-## Global Shortcuts (Any Screen)
-
-| Key | Action |
-| :--- | :--- |
-| `?` | Toggle contextual Help overlay modal |
-| `Ctrl+C` | Immediately exit or cancel current process |
-| `Esc` | Go back to previous screen or close modal |
+`fray` is **mouse-first** with clickable buttons, sliders, checkboxes, and seekbars across every screen, while also supporting standard keyboard navigation (`Arrow` keys, `Tab`, `Space`, `Enter`, `Esc`, `Ctrl+V`).
 
 ---
 
-## Screen 1: Home Screen
-
-| Key | Action |
+## Global Controls
+| Control | Action |
 | :--- | :--- |
-| `Enter` | Submit current URL or path to media probe |
-| `b` | Toggle integrated file browser modal |
-| `c` | Paste detected URL from system clipboard |
-| `m` | Open Model Weights Manager |
-| `,` | Open Application Settings |
-| `d` | Open System Doctor diagnostics |
-| `Q` | Open Multi-file Batch Queue |
-| `q` | Quit application (when input line is empty) |
-| `Left` / `Right` | Move cursor inside input box |
-| `Home` / `End` | Jump to beginning/end of input box |
-| `Backspace` / `Del` | Delete characters |
-
-### File Browser Mode (Press `b` on Home)
-| Key | Action |
-| :--- | :--- |
-| `Up` / `k` | Move cursor up |
-| `Down` / `j` | Move cursor down |
-| `Enter` / `Right` / `l` | Open selected directory or select audio file |
-| `Backspace` / `Left` / `h`| Navigate to parent directory |
-| `Esc` | Close file browser and return to Home input |
+| **Mouse Click** | Click any button, tab, row, checkbox, slider, or waveform |
+| `?` | Toggle contextual Controls / Help overlay modal |
+| `Esc` | Go back / close modal / cancel |
+| `Ctrl+C` | Exit immediately or abort process |
 
 ---
 
-## Screen 2: Probe Screen
-
-| Key | Action |
+## 1. Home Screen
+| Control | Action |
 | :--- | :--- |
-| `Enter` | Proceed to Options configuration |
-| `Esc` / `b` | Return to Home screen |
+| **Click Top Nav Buttons** | Open `Models`, `Settings`, `Doctor`, `?`, or `Quit` |
+| **Type** | Enter local path, remote URL, or plain song title (e.g. `no. no. no. NAOKO GUSHIMA`) |
+| `Ctrl+V` / `[ Paste ]` | Paste link, path, or song title from system clipboard |
+| `[ Browse Files ]` | Open interactive file browser (click or scroll wheel to pick audio/video) |
+| **Click Engine Card** | Select `HTDemucs 6-Stem`, `BS-Roformer SW 6-Stem`, or `HTDemucs 4-Stem` |
+| `[ ▶ Separate Instruments → ]` / `Enter` | Probe input media and proceed |
 
 ---
 
-## Screen 3: Options Screen
-
-| Key | Action |
+## 2. Probe & Options Screens
+| Control | Action |
 | :--- | :--- |
-| `Up` / `k` | Move selection to previous setting field |
-| `Down` / `j` | Move selection to next setting field |
-| `Left` / `h` | Cycle value backward (mode, preset, provider) |
-| `Right` / `l` / `Space` | Cycle value forward |
-| `t` | Toggle 30-second trial run mode |
-| `v` | Toggle video remuxing (if source is video) |
-| `Enter` | **START SEPARATION RUN** |
-| `Esc` | Return to Probe screen |
+| `[ < ]` / `[ > ]` or `←` / `→` | Cycle Separator Model, Overlap Quality, or Compute Device |
+| **Click Checkbox** / `Space` | Toggle 30-second Quick Excerpt or Video Remux |
+| `[ ▶ Start Separation → ]` / `Enter` | Begin local AI stem separation |
+| `[ ← Back ]` / `Esc` | Return to previous screen |
 
 ---
 
-## Screen 4: Run Screen
-
-| Key | Action |
+## 3. Studio Mixer (Preview Screen)
+| Control | Action |
 | :--- | :--- |
-| `q` / `Esc` | Cancel separation cleanly (chunks preserved in cache) |
-| `Enter` | Proceed to Preview & Mixer (when completed) |
+| **Click Waveform** | Seek playback immediately to clicked timestamp |
+| `[ ▶ Play ]` / `[ ❚❚ Pause ]` / `Space` | Toggle playback |
+| `[ ⏪ -5s ]` / `[ ⏩ +5s ]` | Jump backward / forward 5 seconds |
+| `[ A/B: Compare Original ]` | Toggle instantly between your custom stem mix and the original audio |
+| `[ ↺ Reset All 100% ]` | Restore all stems to 100% gain, unmuted, unsoloed |
+| **Click `[ Mute ]` / `[ Solo ]`** | Mute or solo that individual instrument |
+| **Click / Drag Volume Bar** | Set stem volume directly from `0%` to `200%` |
+| **Click `[ - ]` / `[ + ]`** / `←` / `→` | Adjust selected stem volume |
+| **Mouse Scroll Wheel** | Fine-tune hovered instrument volume (`±5%`) |
+| `↑` / `↓` | Select instrument track |
+| `[ 💾 Export Stems / Custom Mix → ]` / `Enter` | Open Save & Export screen |
 
 ---
 
-## Screen 5: Preview & Mixer Screen
-
-| Key | Action |
+## 4. Save & Export Screen
+| Control | Action |
 | :--- | :--- |
-| `Space` | Play / Pause audio playback |
-| `Left` / `h` | Seek backward by 5 seconds |
-| `Right` / `l` | Seek forward by 5 seconds |
-| `Up` / `k` | Select previous stem track |
-| `Down` / `j` | Select next stem track |
-| `m` | Toggle Mute on selected stem track |
-| `s` | Toggle Solo on selected stem track |
-| `+` / `=` / `]` | Increase selected stem gain (+1 dB) |
-| `-` / `_` / `[` | Decrease selected stem gain (-1 dB) |
-| `a` | Instant A/B reference toggle (switch between stems & original) |
-| `v` | Decrease karaoke backing vocal volume (-1.5 dB) |
-| `b` | Increase karaoke backing vocal volume (+1.5 dB) |
-| `g` | Blend instrumental towards dedicated model |
-| `x` | Blend instrumental towards spectral invert |
-| `r` | Re-run with different model / parameters |
-| `Enter` | Proceed to Save & Export screen |
-| `Esc` | Return to Options |
-
----
-
-## Screen 6: Save & Export Screen
-
-| Key | Action |
-| :--- | :--- |
-| `Up` / `k` | Navigate between export fields |
-| `Down` / `j` | Navigate between export fields |
-| `Left` / `h` | Cycle export format (FLAC, WAV 24, WAV 32f, MP3 320k) |
-| `Right` / `l` | Cycle export format |
-| `Space` | Toggle checked stem / toggle setting |
-| `n` | Toggle EBU R128 loudness normalization |
-| `v` | Toggle video remuxing |
-| `m` | Toggle audit sidecar JSON metadata generation |
-| `Enter` | **EXPORT STEMS TO DISK** |
-| `Esc` | Return to Preview mixer |
-
----
-
-## Auxiliary Screens: Models, Settings, Doctor, Queue
-
-| Key | Action |
-| :--- | :--- |
-| `Up` / `Down` | Navigate list items |
-| `d` (in Models) | Download selected model weights |
-| `x` (in Models) | Delete selected model from disk |
-| `v` (in Models) | Verify SHA-256 hash |
-| `o` (in Models) | Toggle offline mode |
-| `x` (in Queue) | Remove item from batch queue |
-| `Esc` / `q` | Close screen and return to previous view |
+| **Click Format Pill** | Choose `FLAC Lossless`, `WAV 24-bit`, `WAV 32f`, or `MP3 320k` |
+| **Click Checkboxes** | Toggle `custom_mix`, individual stems, EBU R128 loudness normalization, Video Remux, or Audit JSON |
+| `[ Select All ]` / `[ Select None ]` | Batch check/uncheck stems |
+| `[ 💾 Export Selected Files → ]` / `Enter` | Write files to `~/Downloads/fray/` |
