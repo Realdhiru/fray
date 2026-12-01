@@ -16,7 +16,9 @@ use crossterm::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
+#[cfg(unix)]
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+#[cfg(unix)]
 use signal_hook::iterator::Signals;
 
 pub const MIN_WIDTH: u16 = 80;
@@ -51,17 +53,20 @@ impl TerminalGuard {
             default_hook(panic_info);
         }));
 
-        // Set up signal handler for SIGINT, SIGTERM, SIGHUP
+        // Set up Unix signal handler for SIGINT, SIGTERM, SIGHUP
         let interrupted = Arc::new(AtomicBool::new(false));
-        let interrupted_clone = Arc::clone(&interrupted);
-        if let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGHUP]) {
-            std::thread::spawn(move || {
-                for _sig in signals.forever() {
-                    interrupted_clone.store(true, Ordering::SeqCst);
-                    let _ = Self::restore_raw();
-                    std::process::exit(130);
-                }
-            });
+        #[cfg(unix)]
+        {
+            let interrupted_clone = Arc::clone(&interrupted);
+            if let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGHUP]) {
+                std::thread::spawn(move || {
+                    for _sig in signals.forever() {
+                        interrupted_clone.store(true, Ordering::SeqCst);
+                        let _ = Self::restore_raw();
+                        std::process::exit(130);
+                    }
+                });
+            }
         }
 
         Ok(Self {
