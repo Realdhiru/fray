@@ -153,9 +153,17 @@ fn probe_gpus() -> (bool, bool, bool) {
         }
     }
 
-    // Check nvidia-smi command existence
-    if !nvidia && std::process::Command::new("which").arg("nvidia-smi").output().map(|o| o.status.success()).unwrap_or(false) {
-        nvidia = true;
+    // Check nvidia-smi in PATH cleanly across Unix & Windows
+    if !nvidia {
+        let smi = if cfg!(target_os = "windows") { "nvidia-smi.exe" } else { "nvidia-smi" };
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                if dir.join(smi).is_file() {
+                    nvidia = true;
+                    break;
+                }
+            }
+        }
     }
 
     (nvidia, intel, amd)

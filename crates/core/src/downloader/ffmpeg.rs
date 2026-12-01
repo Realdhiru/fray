@@ -1,7 +1,6 @@
 //! Optional static ffmpeg downloader and locator.
 
 use std::path::PathBuf;
-use std::process::Command;
 
 pub struct FfmpegManager {
     bin_dir: PathBuf,
@@ -35,11 +34,12 @@ impl FfmpegManager {
             return Some(local);
         }
 
-        if let Ok(output) = Command::new("which").arg("ffmpeg").output() {
-            if output.status.success() {
-                let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !path_str.is_empty() {
-                    return Some(PathBuf::from(path_str));
+        let bin_name = if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" };
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                let candidate = dir.join(bin_name);
+                if candidate.is_file() {
+                    return Some(candidate);
                 }
             }
         }

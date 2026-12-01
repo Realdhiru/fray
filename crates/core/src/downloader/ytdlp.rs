@@ -1,7 +1,8 @@
 //! Standalone `yt-dlp` downloader, safe process invocation, and auto-updater.
 
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,12 +51,13 @@ impl YtDlpManager {
             return Some(local);
         }
 
-        // Check system PATH
-        if let Ok(output) = Command::new("which").arg("yt-dlp").output() {
-            if output.status.success() {
-                let path_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !path_str.is_empty() {
-                    return Some(PathBuf::from(path_str));
+        // Check system PATH (cross-platform without external `which` binary)
+        let bin_name = if cfg!(target_os = "windows") { "yt-dlp.exe" } else { "yt-dlp" };
+        if let Some(path_var) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_var) {
+                let candidate = dir.join(bin_name);
+                if candidate.is_file() {
+                    return Some(candidate);
                 }
             }
         }
@@ -90,7 +92,7 @@ impl YtDlpManager {
 
         #[cfg(unix)]
         {
-            let _ = fs::set_permissions(&target, Permissions::from_mode(0o755));
+            let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o755));
         }
 
         Ok(target)
