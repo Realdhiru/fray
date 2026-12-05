@@ -12,6 +12,14 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use thiserror::Error;
 
+/// Human-readable codec name (e.g. "FLAC"), falling back to the raw id.
+fn codec_label(id: symphonia::core::codecs::audio::AudioCodecId) -> String {
+    symphonia::default::get_codecs()
+        .get_audio_decoder(id)
+        .map(|d| d.codec.info.long_name.to_string())
+        .unwrap_or_else(|| format!("{id:?}"))
+}
+
 #[derive(Debug, Error)]
 pub enum DecodeError {
     #[error("File I/O error: {0}")]
@@ -77,7 +85,7 @@ pub fn probe_file<P: AsRef<Path>>(path: P) -> Result<MediaProbe, DecodeError> {
     let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or(DecodeError::NoAudioTrack)?;
     let sample_rate = params.sample_rate.unwrap_or(44100);
     let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
-    let codec_name = format!("{:?}", params.codec);
+    let codec_name = codec_label(params.codec);
 
     let duration_seconds = if let Some(n_frames) = track.num_frames {
         (n_frames as f64) / (sample_rate as f64)
@@ -291,7 +299,7 @@ fn decode_with_symphonia(path: &Path) -> Result<DecodedAudio, DecodeError> {
         duration_seconds,
         sample_rate,
         channels: 2,
-        codec_name: format!("{:?}", audio_params.codec),
+        codec_name: codec_label(audio_params.codec),
         bitrate_kbps,
         is_video_container: is_video,
         file_size_bytes,
