@@ -9,7 +9,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Direction, Layout, Rect},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Widget, Wrap},
 };
 
 use crate::theme::Theme;
@@ -740,23 +740,21 @@ impl HomeScreen {
                 .title(" Individual Instrument Control ");
 
             let info_lines = vec![
-                "  No rigid presets or confusing modes.".to_string(),
+                "  Every stem is its own track:".to_string(),
+                "   • Mute / Solo with a click".to_string(),
+                "   • Gain slider, 0–200%".to_string(),
+                "   • Live VU meter".to_string(),
                 "".to_string(),
-                "  1. Every instrument is extracted as its own stem:".to_string(),
-                "     Vocals, Drums, Bass, Guitar, Piano, Other".to_string(),
+                "  Click the waveform to seek.".to_string(),
+                "  A/B compares the mix to the original.".to_string(),
                 "".to_string(),
-                "  2. Live Multi-Track Studio Mixer:".to_string(),
-                "     • Mute / Solo any component with one click".to_string(),
-                "     • Adjust each stem's volume independently (0–200%)".to_string(),
-                "     • Click waveform to seek, A/B compare vs original".to_string(),
-                "".to_string(),
-                "  3. Flexible Export:".to_string(),
-                "     Save individual stems OR your exact custom mix".to_string(),
-                "     directly to ~/Downloads/fray".to_string(),
+                "  Export individual stems or your mix".to_string(),
+                "  to ~/Downloads/fray".to_string(),
             ];
 
             let info_p = Paragraph::new(info_lines.join("\n"))
                 .style(theme.text())
+                .wrap(Wrap { trim: false })
                 .block(info_block);
             info_p.render(sub_chunks[1], buf);
         }
